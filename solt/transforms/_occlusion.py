@@ -41,6 +41,7 @@ class CutOut(ImageTransform):
     -----
     To avoid copying, the transform modifies the image it receives in place. If the input image must stay unchanged,
     e.g. because it is cached or augmented several times, use ``Stream(..., in_place=False)`` or pass a copy.
+    Read-only images, e.g. memory-mapped or shared, are never modified: the transform works on a copy of them.
     """
 
     serializable_name = "cutout"
@@ -50,6 +51,7 @@ class CutOut(ImageTransform):
         super(CutOut, self).__init__(p=p, data_indices=data_indices)
         if isinstance(cutout_size, list):
             cutout_size = tuple(cutout_size)
+        cutout_size = CutOut._to_builtin(cutout_size)
         if isinstance(cutout_size, (int, float)):
             cutout_size = (cutout_size, cutout_size)
         if not isinstance(cutout_size, tuple):
@@ -62,6 +64,7 @@ class CutOut(ImageTransform):
 
         if isinstance(n_cuts, list):
             n_cuts = tuple(n_cuts)
+        n_cuts = CutOut._to_builtin(n_cuts)
         if isinstance(n_cuts, tuple):
             if len(n_cuts) != 2 or not all(isinstance(n, int) for n in n_cuts):
                 raise TypeError("Range of n_cuts must be a tuple of two int!")
@@ -74,6 +77,17 @@ class CutOut(ImageTransform):
 
         self.cutout_size = cutout_size
         self.n_cuts = n_cuts
+
+    @staticmethod
+    def _to_builtin(value):
+        """Converts NumPy integers and floats, also within tuples and lists, to int and float."""
+        if isinstance(value, (list, tuple)):
+            return tuple(CutOut._to_builtin(v) for v in value)
+        if isinstance(value, numbers.Integral):
+            return int(value)
+        if isinstance(value, numbers.Real):
+            return float(value)
+        return value
 
     @staticmethod
     def _validate_size(size):
@@ -125,6 +139,8 @@ class CutOut(ImageTransform):
             self.state_dict["y"].append(int(random.random() * (h - cut_size_y + 1)))
 
     def __cutout_img(self, img):
+        if not img.flags.writeable:
+            img = img.copy()
         for x, y, cut_size_x, cut_size_y in zip(
             self.state_dict["x"], self.state_dict["y"], self.state_dict["cut_size_x"], self.state_dict["cut_size_y"]
         ):
@@ -179,6 +195,7 @@ class GridMask(ImageTransform):
     -----
     To avoid copying, the transform modifies the image it receives in place. If the input image must stay unchanged,
     e.g. because it is cached or augmented several times, use ``Stream(..., in_place=False)`` or pass a copy.
+    Read-only images, e.g. memory-mapped or shared, are never modified: the transform works on a copy of them.
     """
 
     serializable_name = "gridmask"
@@ -197,12 +214,15 @@ class GridMask(ImageTransform):
         if not 0 <= ratio <= 1:
             raise ValueError("Ratio must be between 0 and 1")
 
-        self.ratio = ratio
+        self.ratio = float(ratio)
 
         if rotate is None:
             rotate = 0
         if isinstance(rotate, list):
             rotate = tuple(rotate)
+
+        if isinstance(rotate, numbers.Integral):
+            rotate = int(rotate)
 
         if not isinstance(rotate, int) and not isinstance(rotate, tuple):
             raise TypeError("Rotate must be an int or a tuple of int")
@@ -210,8 +230,9 @@ class GridMask(ImageTransform):
         if isinstance(rotate, tuple):
             if len(rotate) != 2:
                 raise ValueError("Rotate must be a tuple of two ints")
-            if not isinstance(rotate[0], int) or not isinstance(rotate[1], int):
+            if not isinstance(rotate[0], numbers.Integral) or not isinstance(rotate[1], numbers.Integral):
                 raise TypeError("Rotate must be an int or a tuple of int")
+            rotate = (int(rotate[0]), int(rotate[1]))
             if rotate[0] > rotate[1]:
                 raise ValueError("Rotate must be a range: rotate[0] <= rotate[1]")
         elif rotate < 0:
@@ -260,6 +281,8 @@ class GridMask(ImageTransform):
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
+        if not img.flags.writeable:
+            img = img.copy()
         if img.ndim == 2:
             img *= self.state_dict["mask"]
             return img

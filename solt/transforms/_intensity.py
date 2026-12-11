@@ -1,5 +1,6 @@
 """Transforms of the intensities of images: brightness, contrast, gamma, colour."""
 
+import numbers
 import random
 
 import cv2
@@ -26,6 +27,20 @@ def _linear_lut(shift, contrast=1.0, dtype=np.uint8):
     return np.clip(lut, 0, max_value).astype(dtype)
 
 
+def _check_dtype(img, name, allowed=(np.uint8, np.uint16, np.float16, np.float32, np.float64)):
+    """Raises a TypeError naming the dtype of the image, if the transform does not support it."""
+    if img.dtype not in [np.dtype(dtype) for dtype in allowed]:
+        supported = ", ".join(np.dtype(dtype).name for dtype in allowed)
+        raise TypeError(f"{name} supports images of the types {supported}, got {img.dtype.name}")
+
+
+def _change_float_image(img, change):
+    """Applies the function to a floating point image, and clips the result to the 0-1 range of such images."""
+    # float16 is not accurate enough for the arithmetics
+    work = img.astype(np.float32) if img.dtype == np.float16 else img
+    return np.clip(change(work), 0, 1).astype(img.dtype, copy=False)
+
+
 def _apply_lut(img, lut):
     """Replaces every intensity of the image by its value in the look-up table."""
     if img.dtype == np.uint16:
@@ -37,6 +52,9 @@ def _apply_lut(img, lut):
 class GammaCorrection(ImageTransform):
     """
     Transform applies random gamma correction
+
+    It supports ``uint8``, ``uint16`` and floating point images, and keeps their dtype. Floating point images are
+    in the 0-1 range, and the result is clipped to it. Images of other types raise a ``TypeError``.
 
     Parameters
     ----------
@@ -60,8 +78,8 @@ class GammaCorrection(ImageTransform):
     def __init__(self, p=0.5, gamma_range=0.1, data_indices=None):
         super(GammaCorrection, self).__init__(p=p, data_indices=data_indices)
 
-        if isinstance(gamma_range, float):
-            gamma_range = (1 - gamma_range, 1 + gamma_range)
+        if isinstance(gamma_range, (float, np.floating)):
+            gamma_range = (1 - float(gamma_range), 1 + float(gamma_range))
 
         self.gamma_range = validate_numeric_range_parameter(gamma_range, self._default_range, 0)
         if self.gamma_range[0] == 0:
@@ -76,6 +94,9 @@ class GammaCorrection(ImageTransform):
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
+        _check_dtype(img, "GammaCorrection")
+        if np.issubdtype(img.dtype, np.floating):
+            return _change_float_image(img, lambda x: np.clip(x, 0, 1) ** (1.0 / self.state_dict["gamma"]))
         if img.dtype == np.uint16:
             lut = (np.arange(0, 65536) / 65535.0) ** (1.0 / self.state_dict["gamma"]) * 65535
             return _apply_lut(img, np.rint(lut).astype(np.uint16))
@@ -85,6 +106,9 @@ class GammaCorrection(ImageTransform):
 class Contrast(ImageTransform):
     """
     Transform randomly changes the contrast
+
+    It supports ``uint8``, ``uint16`` and floating point images, and keeps their dtype. Floating point images are
+    in the 0-1 range, and the result is clipped to it. Images of other types raise a ``TypeError``.
 
     Parameters
     ----------
@@ -111,8 +135,8 @@ class Contrast(ImageTransform):
     @staticmethod
     def parse_contrast_range(contrast_range):
         """Validates the contrast range. A float ``c`` becomes ``(1 - c, 1 + c)``."""
-        if isinstance(contrast_range, float):
-            contrast_range = (1 - contrast_range, 1 + contrast_range)
+        if isinstance(contrast_range, (float, np.floating)):
+            contrast_range = (1 - float(contrast_range), 1 + float(contrast_range))
         return validate_numeric_range_parameter(contrast_range, Contrast._default_range, 0)
 
     def sample_transform(self, data):
@@ -121,6 +145,9 @@ class Contrast(ImageTransform):
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
+        _check_dtype(img, "Contrast")
+        if np.issubdtype(img.dtype, np.floating):
+            return _change_float_image(img, lambda x: x * self.state_dict["contrast_mul"])
         if img.dtype == np.uint16:
             return _apply_lut(img, _linear_lut(0, self.state_dict["contrast_mul"], np.uint16))
         return _apply_lut(img, self.state_dict["LUT"])
@@ -191,6 +218,9 @@ class Brightness(ImageTransform):
     """
     Performs a random brightness augmentation
 
+    It supports ``uint8``, ``uint16`` and floating point images, and keeps their dtype. Floating point images are
+    in the 0-1 range, and the result is clipped to it. Images of other types raise a ``TypeError``.
+
     Parameters
     ----------
     p : float
@@ -198,12 +228,13 @@ class Brightness(ImageTransform):
     brightness_range: tuple or None
         brightness_range shift range. If None, then ``brightness_range=(0, 0)``. The shift is given in the
         intensities of uint8 images (0-255). For uint16 images it is multiplied by 257 (65535 / 255), so that the
-        same range gives the same change of brightness for both types.
+        same range gives the same change of brightness for all the types. For floating point images (0-1 range), it is
+        divided by 255.
     relative : bool
         Whether the shift is relative to the mean intensity of the image. If ``True``, the values of
         ``brightness_range`` are fractions of the mean, e.g. ``(-0.2, 0.2)`` changes the brightness by up to 20% of
-        the mean intensity of every image. The values are not multiplied by 257 for uint16 images, since the mean
-        already has the intensity range of the image. ``False`` by default.
+        the mean intensity of every image. The values are not scaled for uint16 and floating point images, since the
+        mean already has the intensity range of the image. ``False`` by default.
     data_indices : tuple or None
         Indices of the images within the data container to which this transform needs to be applied.
         Every element within the tuple must be integer numbers.
@@ -230,6 +261,14 @@ class Brightness(ImageTransform):
     @staticmethod
     def _change_intensity(img, state_dict, relative, contrast=1.0):
         """Applies ``x * contrast + brightness`` to the image, using the sampled parameters."""
+        _check_dtype(img, "Brightness")
+        if np.issubdtype(img.dtype, np.floating):
+            if relative:
+                shift = state_dict["brightness_fact"] * img.mean(dtype=np.float64)
+            else:
+                shift = state_dict["brightness_fact"] / 255
+            return _change_float_image(img, lambda x: x * contrast + shift)
+
         if img.dtype != np.uint16 and not relative:
             return _apply_lut(img, state_dict["LUT"])
 
@@ -263,7 +302,7 @@ class BrightnessContrast(ImageTransform):
     ----------
     brightness_range: tuple or None
         Brightness shift range. If None, then ``brightness_range=(0, 0)``. For uint16 images the shift is
-        multiplied by 257. See ``Brightness``.
+        multiplied by 257, and for floating point images it is divided by 255. See ``Brightness``.
     contrast_range : tuple or float or None
         Contrast multiplier range. If float, then ``contrast_range = (1-contrast_range, 1+contrast_range)``.
         If None, then ``contrast_range=(1, 1)``.
@@ -327,6 +366,8 @@ class IntensityRemap(ImageTransform):
 
     def __init__(self, kernel_size=9, data_indices=None, p=0.5):
         super(IntensityRemap, self).__init__(p=p, data_indices=data_indices)
+        if isinstance(kernel_size, numbers.Integral):
+            kernel_size = int(kernel_size)
         self.kernel_size = kernel_size
 
     def sample_transform(self, data):
@@ -354,7 +395,8 @@ class CvtColor(ImageTransform):
     RGB to grayscale or grayscale to RGB image conversion.
 
     If converting from grayscale to RGB, then the gs channel is simply clonned.
-    If converting from RGB to grayscale, then opencv is used.
+    If converting from RGB to grayscale, then opencv is used. Images of ``uint8``, ``uint16``, ``float16``,
+    ``float32`` and ``float64`` types are supported, and their dtype is kept.
 
     Parameters
     ----------
@@ -404,7 +446,12 @@ class CvtColor(ImageTransform):
             if img.shape[-1] == 1:
                 return img
             elif img.shape[-1] == 3:
-                res = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+                _check_dtype(img, "CvtColor")
+                if img.dtype in (np.dtype(np.float16), np.dtype(np.float64)):
+                    # OpenCV does not convert these types, the weights are the same as its ones
+                    res = (img.astype(np.float64) @ np.array([0.299, 0.587, 0.114])).astype(img.dtype)
+                else:
+                    res = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
                 if not self.keep_dim:
                     return res
                 return np.dstack((res, res, res))
