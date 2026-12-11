@@ -17,6 +17,11 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
     Matrix Transform abstract class. (Affine and Homography).
     Does all the transforms around the image /  center.
 
+    By default (fast mode), the output has the size of the input, and the content, which leaves the frame, is cut off.
+    Keypoints and bounding boxes follow the image, so they can end up outside of it. With ``ignore_fast_mode=True``,
+    the frame is recomputed to contain the whole transformed image. This also happens for projective transforms,
+    when the data contains keypoints.
+
     Parameters
     ----------
     interpolation : str
@@ -30,6 +35,11 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
         then it will lead to an incorrect behavior when the objects are of different sizes.
         Should be used only when it is assumed that the image, mask and keypoints are of
         the same size.
+    affine : bool
+        Whether the transform is affine, i.e. not projective.
+    ignore_fast_mode : bool
+        Whether to ignore the fast mode, i.e. to recompute the coordinate frame. In a ``Stream``, the setting of the
+        stream overrides it.
 
     """
 
@@ -60,15 +70,19 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
         """
         Takes a transform an performs a matrix fusion. This is useful to optimize the computations
 
+        The interpolation and padding of ``trf`` are used, unless only the ones of this transform are ``strict``.
+
         Parameters
         ----------
         trf : MatrixTransform
 
         """
 
-        if trf.padding is not None:
+        # A strict setting wins over an inherited one
+        if trf.padding is not None and (trf.padding[1] == "strict" or self.padding[1] != "strict"):
             self.padding = trf.padding
-        self.interpolation = trf.interpolation
+        if trf.interpolation[1] == "strict" or self.interpolation[1] != "strict":
+            self.interpolation = trf.interpolation
         # A projective transform makes the fused one projective, which needs the perspective warp
         self.affine = self.affine and trf.affine
 
@@ -87,22 +101,33 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
         self.sample_transform_matrix(data)  # Only this method needs to be implemented!
 
         # If we are in fast mode, we do not have to recompute the the new coordinate frame!
-        if "P" not in data.data_format and not self.ignore_fast_mode:
+        # For affine transforms, the mode must not depend on the data, so that e.g. keypoints do not change the
+        # augmented image. Projective transforms still use the full geometric transform for keypoints.
+        if not self.ignore_fast_mode and (self.affine or "P" not in data.data_format):
             width = self.state_dict["w"]
             height = self.state_dict["h"]
-            origin = [(width - 1) // 2, (height - 1) // 2]
+            origin = [(width - 1) / 2, (height - 1) / 2]
             # First, let's make sure that our transformation matrix is applied at the origin
             transform_matrix_corr = MatrixTransform.move_transform_to_origin(
                 self.state_dict["transform_matrix"], origin
             )
+            if MatrixTransform._is_pixel_grid_isometry(self.state_dict["transform_matrix"]):
+                # E.g. for a rotation by 90 degrees, when the width and the height have different parity, the centred
+                # transform moves the pixels in between the pixels. Half a pixel shift avoids the interpolation.
+                transform_matrix_corr[:2, 2] = np.floor(transform_matrix_corr[:2, 2] + 1e-6)
             self.state_dict["h_new"], self.state_dict["w_new"] = (
                 self.state_dict["h"],
                 self.state_dict["w"],
             )
             self.state_dict["transform_matrix_corrected"] = transform_matrix_corr
         else:
-            # If we have the keypoints or the transform is a homographic one, we can't use the fast mode at all.
             self.correct_transform()
+
+    @staticmethod
+    def _is_pixel_grid_isometry(transform_matrix):
+        # Rotations by multiples of 90 degrees and flips, with an integer translation
+        linear = transform_matrix[:2, :2]
+        return np.allclose(transform_matrix, np.round(transform_matrix)) and np.allclose(linear @ linear.T, np.eye(2))
 
     @staticmethod
     def move_transform_to_origin(transform_matrix, origin):
@@ -156,21 +181,20 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
             Modified Transform matrix
 
         """
-        origin = [(width - 1) // 2, (height - 1) // 2]
+        origin = [(width - 1) / 2, (height - 1) / 2]
         # First, let's make sure that our transformation matrix is applied at the origin
         transform_matrix = MatrixTransform.move_transform_to_origin(transform_matrix, origin)
         # Now, if we think of scaling, rotation and translation, the image size gets increased
         # when we apply any geometric transform. Default behaviour in OpenCV is designed to crop the
-        # image edges, however it is not desired when we want to deal with Keypoints (don't want them
-        # to exceed teh image size).
+        # image edges, which the full geometric transform avoids.
 
         # If we imagine that the image edges are a rectangle, we can rotate it around the origin
         # to obtain the new coordinate frame
         h_new, w_new = MatrixTransform.recompute_coordinate_frame(transform_matrix, width, height)
         if np.allclose(transform_matrix[2], [0, 0, 1]):
             # An affine transform keeps the origin in the centre of the new frame
-            transform_matrix[0, -1] += w_new // 2 - origin[0]
-            transform_matrix[1, -1] += h_new // 2 - origin[1]
+            transform_matrix[0, -1] += (w_new - 1) / 2 - origin[0]
+            transform_matrix[1, -1] += (h_new - 1) / 2 - origin[1]
         else:
             # A projective transform does not keep the image symmetric around the origin, so the warped image is moved
             # to the top left corner of the new frame. The shift is applied after the transform: adding it to the

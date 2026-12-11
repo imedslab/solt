@@ -471,26 +471,17 @@ class Projection(MatrixTransform):
                 raise TypeError("Affine transforms must be a MatrixTransform")
 
         self.affine_transforms = affine_transforms
-        self.vrange = validate_numeric_range_parameter(v_range, self._default_range)  # projection components.
+        self.v_range = validate_numeric_range_parameter(v_range, self._default_range)  # projection components.
 
     def sample_transform_matrix(self, data):
-        if len(self.affine_transforms.transforms) > 1:
-            trf = Stream.optimize_transforms_stack(self.affine_transforms.transforms, data)
-            if len(trf) == 0:
-                trf = None
-            else:
-                trf = trf[0]
-        elif len(self.affine_transforms.transforms) == 0:
-            trf = None
-        else:
-            trf = self.affine_transforms.transforms[0]
-            trf.sample_transform(data)
+        # Also a single transform goes through the stack, which takes its probability into account
+        trfs = Stream.optimize_transforms_stack(self.affine_transforms.transforms, data)
 
-        if trf is None:
+        if len(trfs) == 0:
             transform_matrix = np.eye(3)
         else:
-            transform_matrix = trf.state_dict["transform_matrix"].copy()
+            transform_matrix = trfs[0].state_dict["transform_matrix"].copy()
 
-        transform_matrix[-1, 0] = random.uniform(self.vrange[0], self.vrange[1])
-        transform_matrix[-1, 1] = random.uniform(self.vrange[0], self.vrange[1])
+        transform_matrix[-1, 0] = random.uniform(self.v_range[0], self.v_range[1])
+        transform_matrix[-1, 1] = random.uniform(self.v_range[0], self.v_range[1])
         self.state_dict["transform_matrix"] = transform_matrix
