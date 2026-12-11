@@ -101,7 +101,7 @@ class Pad(BaseTransform, PaddingPropertyHolder):
         ``bottom_pad = (pad_to[1] - h) // 2 + (pad_to[1] - h) % 2``
 
     padding : str
-        Padding type.
+        Padding type. Reflective padding cannot be used with keypoints or bounding boxes.
 
     See also
     --------
@@ -122,6 +122,9 @@ class Pad(BaseTransform, PaddingPropertyHolder):
             pad_to = (pad_to, pad_to)
 
         self.pad_to = pad_to
+
+    def _creates_padding(self):
+        return self.pad_to is not None
 
     def sample_transform(self, data: DataContainer):
         if self.pad_to is not None:

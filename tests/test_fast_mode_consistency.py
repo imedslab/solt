@@ -1,5 +1,5 @@
-"""The default (fast) mode of matrix transforms must not move the image off its centre, and the result for the
-image must not depend on which other items are augmented with it.
+"""The default (fast) mode of matrix transforms keeps the size of the image, and must not move it off its centre.
+With keypoints in the data, the frame is recomputed to contain the whole rotated image, so that no keypoint is lost.
 """
 
 import numpy as np
@@ -33,35 +33,102 @@ def test_default_stream_rotates_rectangles_by_180_around_the_centre(shape):
     np.testing.assert_array_equal(res[..., 0], img[::-1, ::-1, 0])
 
 
-# Items, which must not change the result for the image
-def _keypoints(h, w):
-    return {"keypoints": slc.Keypoints(np.array([[0.0, 0.0]]), h, w)}
+def _mask(h, w):
+    return {"mask": np.ones((h, w), np.uint8)}
 
 
 def _boxes(h, w):
     return {"bboxes": slc.BoundingBoxes([[0, 0, w, h]], h, w)}
 
 
-def _mask(h, w):
-    return {"mask": np.ones((h, w), np.uint8)}
+TRANSFORMS = {
+    "rotate_90": lambda: slt.Rotate(angle_range=(90, 90), p=1),
+    "rotate_30": lambda: slt.Rotate(angle_range=(30, 30), p=1),
+    "shear": lambda: slt.Shear(range_x=(0.3, 0.3), p=1),
+    "scale": lambda: slt.Scale(range_x=(1.5, 1.5), p=1),
+    "translate": lambda: slt.Translate(range_x=(2, 2), range_y=(1, 1), p=1),
+}
 
 
-@pytest.mark.parametrize("extra", [_keypoints, _boxes, _mask], ids=["keypoints", "boxes", "mask"])
+@pytest.mark.parametrize("extra", [_boxes, _mask], ids=["boxes", "mask"])
+@pytest.mark.parametrize("name", list(TRANSFORMS))
+def test_masks_and_boxes_do_not_change_the_augmented_image(name, extra):
+    img = _image(10, 20)
+    expected = _augment(TRANSFORMS[name](), img)
+    res = _augment(TRANSFORMS[name](), img, **extra(10, 20))
+
+    assert res.shape == img.shape
+    np.testing.assert_array_equal(res, expected)
+
+
+@pytest.mark.parametrize("angle", [30, 45, 90, 135, 180])
+@pytest.mark.parametrize("shape", [(10, 10), (10, 20), (11, 15)])
+def test_keypoints_enlarge_the_frame_and_stay_inside_of_it(angle, shape):
+    h, w = shape
+    corners = np.array([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], dtype=float)
+    stream = slc.Stream([slt.Rotate(angle_range=(angle, angle), p=1)])
+    res = stream({"image": _image(h, w), "keypoints": slc.Keypoints(corners, h, w)}, return_torch=False)
+
+    img, pts = res.data[0], res.data[1]
+    assert (pts.height, pts.width) == img.shape[:2]
+    # The frame contains the whole rotated image
+    rad = np.deg2rad(angle)
+    assert img.shape[1] == pytest.approx(w * abs(np.cos(rad)) + h * abs(np.sin(rad)), abs=1)
+    assert img.shape[0] == pytest.approx(w * abs(np.sin(rad)) + h * abs(np.cos(rad)), abs=1)
+    assert (pts.data >= -0.5).all()
+    assert (pts.data <= [pts.width - 0.5, pts.height - 0.5]).all()
+
+
+# --- Reflective padding -------------------------------------------------------------------------------------------
+# It mirrors the objects of the image, and the mirrored ones would have no keypoints and no boxes
+
+
+def _keypoints(h, w):
+    return slc.Keypoints(np.array([[1.0, 1.0]]), h, w)
+
+
+def _box(h, w):
+    return slc.BoundingBoxes([[0, 0, 4, 4]], h, w)
+
+
+PADDING_TRANSFORMS = {
+    "rotate": lambda **kw: slt.Rotate(angle_range=(30, 30), p=1, **kw),
+    "projection": lambda **kw: slt.Projection(v_range=(0.001, 0.001), p=1, **kw),
+    "pad": lambda **kw: slt.Pad(20, **kw),
+}
+
+
+@pytest.mark.parametrize("annotation, fmt", [(_keypoints, "P"), (_box, "B")], ids=["keypoints", "boxes"])
+@pytest.mark.parametrize("item_fmt", ["I", "M", "D"])
+@pytest.mark.parametrize("name", list(PADDING_TRANSFORMS))
+def test_reflective_padding_of_an_item_is_rejected_with_annotations(name, item_fmt, annotation, fmt):
+    item = np.zeros((10, 10), np.float32 if item_fmt == "D" else np.uint8)
+    data = slc.DataContainer((item, annotation(10, 10)), item_fmt + fmt, {0: {"padding": "r"}})
+
+    with pytest.raises(ValueError, match="reflective padding"):
+        PADDING_TRANSFORMS[name]()(data)
+
+
+@pytest.mark.parametrize("annotation, fmt", [(_keypoints, "P"), (_box, "B")], ids=["keypoints", "boxes"])
+def test_reflective_padding_of_an_item_is_rejected_by_an_optimized_stream(annotation, fmt):
+    data = slc.DataContainer((_image(10, 10), annotation(10, 10)), "I" + fmt, {0: {"padding": "r"}})
+    stream = slc.Stream([PADDING_TRANSFORMS["rotate"](), PADDING_TRANSFORMS["rotate"]()], optimize_stack=True)
+
+    with pytest.raises(ValueError, match="reflective padding"):
+        stream(data)
+
+
+@pytest.mark.parametrize("name", list(PADDING_TRANSFORMS))
+def test_reflective_padding_is_allowed_for_images_and_masks(name):
+    data = slc.DataContainer((_image(10, 10), np.ones((10, 10), np.uint8)), "IM", {0: {"padding": "r"}})
+    assert PADDING_TRANSFORMS[name]()(data).data_format == "IM"
+
+
 @pytest.mark.parametrize(
     "make",
-    [
-        lambda: slt.Rotate(angle_range=(90, 90), p=1),
-        lambda: slt.Rotate(angle_range=(30, 30), p=1),
-        lambda: slt.Shear(range_x=(0.3, 0.3), p=1),
-        lambda: slt.Scale(range_x=(1.5, 1.5), p=1),
-        lambda: slt.Translate(range_x=(2, 2), range_y=(1, 1), p=1),
-    ],
-    ids=["rotate_90", "rotate_30", "shear", "scale", "translate"],
+    [lambda: slt.Flip(p=1), lambda: slt.Rotate90(k=1, p=1), lambda: slt.Crop(5), lambda: slt.Resize(20)],
+    ids=["flip", "rotate_90", "crop", "resize"],
 )
-def test_other_items_do_not_change_the_augmented_image(make, extra):
-    img = _image(10, 20)
-    expected = _augment(make(), img)
-    res = _augment(make(), img, **extra(10, 20))
-
-    assert res.shape == expected.shape
-    np.testing.assert_array_equal(res, expected)
+def test_transforms_without_padding_accept_reflective_items_with_keypoints(make):
+    data = slc.DataContainer((_image(10, 10), _keypoints(10, 10)), "IP", {0: {"padding": "r"}})
+    assert make()(data).data_format == "IP"

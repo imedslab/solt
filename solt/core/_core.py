@@ -50,7 +50,8 @@ class Stream(Serializable):
         in a row.
     ignore_fast_mode : bool
         Whether to ignore the fast mode. This option enables full geometric transforms. It always overrides the
-        setting of the matrix transforms, including the ones in nested streams.
+        setting of the matrix transforms, including the ones in nested streams. Data with keypoints uses the full
+        geometric transforms regardless of it. See ``MatrixTransform`` for the size of the output.
     shuffle : bool
         Whether to shuffle the transforms before applying them.
     in_place : bool

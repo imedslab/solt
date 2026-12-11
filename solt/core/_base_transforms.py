@@ -100,6 +100,9 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
             Result
 
         """
+        if self._creates_padding():
+            BaseTransform._check_reflective_padding(data)
+
         result = []
         types = []
         settings = {}
@@ -133,6 +136,23 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
             settings[i] = item_settings
 
         return DataContainer(data=tuple(result), fmt="".join(types), transform_settings=settings)
+
+    def _creates_padding(self):
+        """Whether the transform fills the area outside of the image according to the padding mode."""
+        return False
+
+    @staticmethod
+    def _check_reflective_padding(data):
+        """
+        Reflective padding mirrors the objects of an image, and the mirrored ones would have no keypoints and no
+        bounding boxes. The padding of the transform itself is checked, when it is applied to the annotations. This
+        checks the padding of the items, which is set in the transform settings of ``DataContainer``.
+        """
+        if "P" not in data.data_format and "B" not in data.data_format:
+            return
+        for _, t, settings in data:
+            if t in ("I", "M", "D") and settings["padding"] == ("r", "strict"):
+                raise ValueError("Cannot apply transform to keypoints or bounding boxes with reflective padding!")
 
     @staticmethod
     def wrap_data(data):

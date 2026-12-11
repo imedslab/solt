@@ -60,6 +60,11 @@ def test_rotate_90_img_mask_keypoints_destructive(img_3x3, mask_3x3, transform_s
     )
     # Defining the 90 degrees transform (clockwise)
     stream = slt.Rotate(angle_range=(90, 90), p=1, ignore_state=ignore_state)
+    if transform_settings is not None and transform_settings[0]["padding"] == "r":
+        # Reflective padding cannot be used with keypoints
+        with pytest.raises(ValueError, match="reflective padding"):
+            stream(dc)
+        return
     dc_res = stream(dc)
 
     img_res, _, _ = dc_res[0]

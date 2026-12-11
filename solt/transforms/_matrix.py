@@ -112,6 +112,10 @@ class Rotate90(Rotate):
         super(Rotate90, self).reset_state()
         self.state_dict["fused"] = False
 
+    def _creates_padding(self):
+        # The exact rotation by 90 degrees does not create any new pixels
+        return self.state_dict.get("fused", False)
+
     def fuse_with(self, trf):
         super(Rotate90, self).fuse_with(trf)
         self.state_dict["fused"] = True

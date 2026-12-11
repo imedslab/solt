@@ -54,6 +54,18 @@ If you want to visualize the results, you need to modify the execution of the tr
 img_aug, mask_aug = stream({'image': img, 'mask': mask}, return_torch=False).data
 ```
 
+## Image size, keypoints and padding
+
+Rotation, shear, scaling and projection keep the size of the input, and cut off what leaves the frame. If the data
+contains keypoints, the frame is recomputed from the transformed image instead, e.g. it grows for a rotation, so
+that a rotated, sheared or scaled image keeps all its keypoints. Translation is an exception: it can still move
+keypoints out of the image. The size of the output then differs from sample to sample, so it is recommended to
+end the stream with a `Crop` (and a `Pad` before it, if the image can get smaller than the crop). Note that `Crop`
+does not remove the keypoints, which it cuts off.
+
+Reflective padding (`padding='r'`) mirrors the objects of an image, and the mirrored copies would have no
+annotations. Hence, SOLT raises an error, if it is used together with keypoints or bounding boxes.
+
 ## Installation
 The most recent version is available in pip:
 ```
