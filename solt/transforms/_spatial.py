@@ -52,16 +52,11 @@ def _to_ints(value):
 
 
 # OpenCV can process only these types of images. Besides, ``float16`` ones are processed as ``float32``.
-_CV_IMAGE_DTYPES = tuple(
-    np.dtype(t) for t in (np.uint8, np.int8, np.uint16, np.int16, np.int32, np.float32, np.float64)
-)
-
-
 def cv_image_handler(method):
     """Decorator for the ``_apply_img`` methods of transforms, which process images with OpenCV.
 
-    ``float16`` images are processed in ``float32`` and the result has the type of the input. Images of the types,
-    which OpenCV cannot process, e.g. ``int64``, ``uint32`` or ``bool``, are rejected with ``TypeError``.
+    ``float16`` images are processed in ``float32`` and the result has the type of the input. The data container
+    accepts only the image types, which OpenCV can process (see ``solt.constants.ALLOWED_IMAGE_DTYPES``).
     """
 
     @wraps(method)
@@ -69,11 +64,6 @@ def cv_image_handler(method):
         dtype = img.dtype
         if dtype == np.float16:
             img = img.astype(np.float32)
-        elif dtype not in _CV_IMAGE_DTYPES:
-            raise TypeError(
-                f"{type(self).__name__}: image dtype must be one of uint8, int8, uint16, int16, int32, float16, "
-                f"float32 or float64, got {dtype.name} (shape {img.shape})"
-            )
         return method(self, img, settings).astype(dtype, copy=False)
 
     return wrapper
