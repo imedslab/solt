@@ -60,8 +60,8 @@ def _apply(trf, img, types="I"):
     [
         (ValueError, _apply(slt.CutOut(cutout_size=50, p=1), np.zeros((10, 12, 3), np.uint8)), ("CutOut", "cutout_size", "(12, 10)", "50")),
         (ValueError, _apply(slt.HSV(p=1), np.zeros((4, 4, 1), np.uint8)), ("HSV", "(4, 4, 1)")),
-        (TypeError, _apply(slt.HSV(p=1), np.zeros((4, 4, 3), np.float32)), ("HSV", "float32")),
-        (ValueError, _apply(slt.IntensityRemap(p=1), np.zeros((4, 4), np.float32)), ("IntensityRemap", "float32")),
+        (TypeError, _apply(slt.HSV(p=1), np.zeros((4, 4, 3), np.uint16)), ("HSV", "uint16")),
+        (ValueError, _apply(slt.IntensityRemap(p=1), np.zeros((4, 4), np.uint16)), ("IntensityRemap", "uint16")),
         (ValueError, _apply(slt.IntensityRemap(p=1), np.zeros((4, 4, 3), np.uint8)), ("IntensityRemap", "(4, 4, 3)")),
         (ValueError, _apply(slt.CvtColor(mode="gs2rgb"), np.zeros((4, 4), np.uint8)), ("CvtColor", "gs2rgb", "(4, 4)")),
         (ValueError, _apply(slt.CvtColor(mode="rgb2gs"), np.zeros((4, 4), np.uint8)), ("CvtColor", "rgb2gs", "(4, 4)")),

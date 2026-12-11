@@ -22,30 +22,15 @@ from ..utils import (
 
 
 def _max_intensity(dtype: np.dtype):
-    """The largest intensity of an image of the given dtype: floating point images are in the 0-1 range."""
-    if np.issubdtype(dtype, np.floating):
-        return 1.0
-    return DTYPES_MAX.get(dtype, 255)
-
-
-def _check_dtype(img: np.ndarray, allowed, name: str):
-    """Raises a TypeError naming the dtype of the image, if the transform does not support it."""
-    if img.dtype not in [np.dtype(dtype) for dtype in allowed]:
-        supported = ", ".join(np.dtype(dtype).name for dtype in allowed)
-        raise TypeError(f"{name} supports images of the types {supported}, got {img.dtype.name}")
-
-
-_SALT_AND_PEPPER_DTYPES = (np.uint8, np.uint16, np.float16, np.float32, np.float64)
-_MEDIAN_DTYPES = tuple(np.dtype(dtype) for dtype in (np.uint8, np.uint16, np.int16, np.float32))
-_BLUR_DTYPES = (np.uint8, np.uint16, np.int16, np.float16, np.float32, np.float64)
+    """The largest intensity of an image of the given dtype: 255 for ``uint8`` and 65535 for ``uint16``."""
+    return DTYPES_MAX[dtype]
 
 
 class Noise(BaseTransform):
     """
     Adds noise to an image. Other types of data than the image are ignored.
 
-    The noise covers the intensity range of the image: 0-255 for ``uint8``, 0-65535 for ``uint16``,
-    and 0-1 for floating point images.
+    The noise covers the intensity range of the image: 0-255 for ``uint8`` and 0-65535 for ``uint16``.
 
     Parameters
     ----------
@@ -123,8 +108,7 @@ class SaltAndPepper(ImageTransform):
     """
     Adds salt and pepper noise to an image. Other types of data than the image are ignored.
 
-    Salt is the maximal intensity of the image type: 255 for ``uint8``, 65535 for ``uint16`` and 1 for floating
-    point images, and pepper is 0. Images of other types, e.g. ``int16``, are not supported.
+    Salt is the maximal intensity of the image type: 255 for ``uint8`` and 65535 for ``uint16``, and pepper is 0.
 
     Parameters
     ----------
@@ -177,7 +161,6 @@ class SaltAndPepper(ImageTransform):
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
-        _check_dtype(img, _SALT_AND_PEPPER_DTYPES, "SaltAndPepper")
         img = img.copy()
         img[np.where(self.state_dict["salt"])] = _max_intensity(img.dtype)
         img[np.where(self.state_dict["pepper"])] = 0
@@ -188,8 +171,7 @@ class Blur(ImageTransform):
     """
     Transform blurs an image
 
-    The blurs support ``uint8``, ``uint16``, ``int16``, ``float16``, ``float32`` and ``float64`` images with any
-    number of channels, and keep the dtype. Images of other types raise a ``TypeError``.
+    The blurs support ``uint8`` and ``uint16`` images with any number of channels, and keep the dtype.
 
     Parameters
     ----------
@@ -265,32 +247,25 @@ class Blur(ImageTransform):
 
     @staticmethod
     def _median_blur(img, k):
-        """Median blur with the replicated border, for any supported type, kernel size and number of channels."""
-        # OpenCV does not support float64, and large kernels or many channels depending on the type
-        if img.dtype in _MEDIAN_DTYPES:
-            try:
-                return cv2.medianBlur(img, ksize=k)
-            except cv2.error:
-                pass
-        size = (k, k) if img.ndim == 2 else (k, k, 1)
-        return ndimage.median_filter(img, size=size, mode="nearest")
+        """Median blur with the replicated border, for any kernel size and number of channels."""
+        # OpenCV does not support all the kernel sizes and numbers of channels, e.g. 5 channels with a kernel of 7
+        try:
+            return cv2.medianBlur(img, ksize=k)
+        except cv2.error:
+            size = (k, k) if img.ndim == 2 else (k, k, 1)
+            return ndimage.median_filter(img, size=size, mode="nearest")
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
-        _check_dtype(img, _BLUR_DTYPES, "Blur")
-        # OpenCV does not support float16 for any of the filters
-        work = img.astype(np.float32) if img.dtype == np.float16 else img
         if self.blur_type == "g":
-            res = cv2.GaussianBlur(
-                work,
+            return cv2.GaussianBlur(
+                img,
                 ksize=(self.state_dict["k_size"], self.state_dict["k_size"]),
                 sigmaX=self.state_dict["sigma"],
             )
         elif self.blur_type == "m":
-            res = Blur._median_blur(work, self.state_dict["k_size"])
-        else:
-            res = cv2.filter2D(work, -1, self.state_dict["motion_kernel"])
-        return res.astype(img.dtype, copy=False)
+            return Blur._median_blur(img, self.state_dict["k_size"])
+        return cv2.filter2D(img, -1, self.state_dict["motion_kernel"])
 
 
 class KeypointsJitter(BaseTransform):
@@ -370,8 +345,8 @@ class JPEGCompression(ImageTransform):
     """
     Performs random JPEG-based worsening of images.
 
-    JPEG has 8 bits, so ``uint16`` and floating point (0-1 range) images are compressed in 8 bits and rescaled
-    back to their dtype. The fourth channel of 4-channel images is not compressed and stays unchanged.
+    JPEG has 8 bits, so ``uint16`` images are compressed in 8 bits and rescaled back to their dtype.
+    The fourth channel of 4-channel images is not compressed and stays unchanged.
     Images must have 1, 3 or 4 channels (or no channel axis), otherwise a ``ValueError`` is raised.
 
     Parameters

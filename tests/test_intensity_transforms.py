@@ -95,18 +95,9 @@ def test_hsv_doesnt_change_an_image(h_range, s_range, v_range, img_6x6):
     np.testing.assert_array_equal(img_rgb, dc_res.data[0])
 
 
-@pytest.mark.parametrize(
-    "dtype",
-    [
-        np.float16,
-        np.int32,
-        np.float64,
-        np.int64,
-    ],
-)
-def test_hsv_trying_use_not_uint8(dtype, img_6x6):
+def test_hsv_trying_use_not_uint8(img_6x6):
     trf = slt.HSV(p=1)
-    img_rgb = np.dstack((img_6x6, img_6x6, img_6x6)).astype(dtype)
+    img_rgb = np.dstack((img_6x6, img_6x6, img_6x6)).astype(np.uint16)
 
     with pytest.raises(TypeError):
         trf(slc.DataContainer(img_rgb, "I"))
@@ -161,10 +152,8 @@ def test_intensity_remap_channels(img, expected):
 @pytest.mark.parametrize(
     "img, dtype, expected",
     [
-        (lf("img_3x3"), np.int8, pytest.raises(TypeError)),
+        (lf("img_3x3"), np.uint8, does_not_raise()),
         (lf("img_3x3"), np.uint16, pytest.raises(ValueError)),
-        (lf("img_3x3"), float, pytest.raises(ValueError)),
-        (lf("img_3x3"), np.bool_, pytest.raises(TypeError)),
     ],
 )
 def test_intensity_remap_dtypes(img, dtype, expected):

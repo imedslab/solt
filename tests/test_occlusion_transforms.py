@@ -52,7 +52,7 @@ def test_cutout_1x1_blacks_corner_pixels_2x2_img(img_2x2, cut_size):
 @pytest.mark.parametrize(
     "img, d_range, rotate, ratio, expected",
     # With this seed, the 3x3 image is inside a single dropped square, apart from one kept vertical line in the middle
-    [(np.ones((3, 3, 3)), (5, 10), 1, 0.2, np.broadcast_to(np.array([0.0, 1.0, 0.0])[None, :, None], (3, 3, 3)))],
+    [(np.ones((3, 3, 3), dtype=np.uint8), (5, 10), 1, 0.2, np.broadcast_to(np.array([0.0, 1.0, 0.0])[None, :, None], (3, 3, 3)))],
 )
 def test_gridmask_transform(img, d_range, rotate, ratio, expected):
     np.random.seed(42)
@@ -189,7 +189,7 @@ def _gridmask_line_and_square(d, ratio):
 
 def _gridmask_dropped(shape, seed, **kwargs):
     random.seed(seed)
-    img = np.ones((*shape, 1), dtype=np.float32)
+    img = np.ones((*shape, 1), dtype=np.uint8)
     res = slt.GridMask(p=1, **kwargs)(slc.DataContainer((img,), "I"), return_torch=False).data[0]
     assert set(np.unique(res)).issubset({0, 1})
     return res[:, :, 0] == 0
