@@ -196,6 +196,7 @@ def _blob(h, w, cx, cy, sigma=3.0):
 
 def _centroid(img):
     yy, xx = np.mgrid[: img.shape[0], : img.shape[1]]
+    img = img.astype(np.float64)
     return (xx * img).sum() / img.sum(), (yy * img).sum() / img.sum()
 
 
@@ -203,7 +204,7 @@ def _centroid(img):
 @pytest.mark.parametrize("interpolation", ["bilinear", "bicubic"])
 def test_resize_keypoints_follow_the_image(resize_to, interpolation):
     h, w, cx, cy = 60, 64, 25.3, 33.7
-    img = _blob(h, w, cx, cy).astype(np.float32)[..., np.newaxis]
+    img = np.round(_blob(h, w, cx, cy) * 60000).astype(np.uint16)[..., np.newaxis]
     kpts = slc.Keypoints(np.array([[cx, cy]]), h, w)
 
     img_res, kpts_res = slt.Resize(resize_to=resize_to, interpolation=interpolation)(
@@ -236,7 +237,7 @@ def test_random_resized_crop_keypoints(resize_to):
 
 def test_random_resized_crop_keypoints_follow_the_image():
     h, w, cx, cy = 80, 80, 40.3, 39.6
-    img = _blob(h, w, cx, cy).astype(np.float32)[..., np.newaxis]
+    img = np.round(_blob(h, w, cx, cy) * 60000).astype(np.uint16)[..., np.newaxis]
     kpts = slc.Keypoints(np.array([[cx, cy]]), h, w)
     random.seed(0)
     checked = 0

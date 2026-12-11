@@ -46,7 +46,7 @@ def _data(kind, channels, dtype):
 @pytest.mark.parametrize("interpolation", ["nearest", "bilinear", "bicubic"])
 @pytest.mark.parametrize("name", list(MATRIX_TRANSFORMS))
 @pytest.mark.parametrize("channels", [5, 8])
-@pytest.mark.parametrize("kind, dtype", [("image", np.uint8), ("image", np.float32), ("mask", np.uint8)])
+@pytest.mark.parametrize("kind, dtype", [("image", np.uint8), ("image", np.uint16), ("mask", np.uint8), ("mask", np.float32)])
 def test_many_channels_are_warped_like_every_channel_alone(
     kind, dtype, channels, name, interpolation, padding, optimize_stack
 ):
@@ -110,11 +110,12 @@ def test_constant_border_of_many_channels_is_zero():
     [(dtype, i) for dtype in (np.int8, np.int32, np.uint32) for i in ("bilinear", "bicubic")]
     + [(np.uint32, "nearest"), (np.uint64, "nearest")],
 )
-def test_data_which_opencv_cannot_warp_raises_a_clear_type_error(dtype, interpolation):
-    img = np.ones((SIZE, SIZE, 1), dtype)
+def test_masks_which_opencv_cannot_warp_raise_a_clear_type_error(dtype, interpolation):
+    mask = np.ones((SIZE, SIZE, 1), dtype)
+    data = slc.DataContainer((mask,), "M", {0: {"interpolation": (interpolation, "strict")}})
 
     with pytest.raises(TypeError, match=np.dtype(dtype).name):
-        slt.Rotate(angle_range=(30, 30), p=1, interpolation=interpolation)({"image": img})
+        slt.Rotate(angle_range=(30, 30), p=1)(data)
 
 
 @pytest.mark.parametrize("dtype", [np.int8, np.int16, np.int32])

@@ -12,7 +12,7 @@ from ._annotations import Keypoints
 from ._base_transforms import BaseTransform, InterpolationPropertyHolder, PaddingPropertyHolder
 
 _SUPPORTED_WARP = (
-    "supported are uint8, uint16, int16, float16, float32 and float64 data, and int8 and int32 data with the "
+    "supported are uint8, uint16, int16, float32 and float64 data, and int8 and int32 data with the "
     "nearest interpolation"
 )
 
@@ -36,7 +36,7 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
     number of quarter turns swaps the width and the height of the output also there.
 
     Images and masks with more than 4 channels are warped in groups of at most 4 channels, since OpenCV gives wrong
-    values or fails with more channels. ``float16`` images and masks are warped in ``float32``, ``bool`` masks in
+    values or fails with more channels. ``float16`` masks are warped in ``float32``, ``bool`` masks in
     ``uint8``, and ``int64`` masks in ``int32``. The data, which OpenCV cannot warp with the interpolation (e.g.
     ``int8`` or ``int32`` ones with the bilinear one, or ``uint32``), raises ``TypeError``.
 
@@ -364,11 +364,7 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
 
         """
 
-        dtype = img.dtype
-        if dtype == np.float16:
-            # Most of OpenCV does not support float16
-            img = img.astype(np.float32)
-        return self._apply_img_or_mask(img, settings).astype(dtype, copy=False)
+        return self._apply_img_or_mask(img, settings)
 
     @mask_handler
     def _apply_mask(self, mask: np.ndarray, settings: dict):

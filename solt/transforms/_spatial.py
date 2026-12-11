@@ -3,7 +3,6 @@
 import numbers
 import random
 import math
-from functools import wraps
 
 import cv2
 import numpy as np
@@ -51,24 +50,6 @@ def _to_ints(value):
     return _to_int(value)
 
 
-# OpenCV can process only these types of images. Besides, ``float16`` ones are processed as ``float32``.
-def cv_image_handler(method):
-    """Decorator for the ``_apply_img`` methods of transforms, which process images with OpenCV.
-
-    ``float16`` images are processed in ``float32`` and the result has the type of the input. The data container
-    accepts only the image types, which OpenCV can process (see ``solt.constants.ALLOWED_IMAGE_DTYPES``).
-    """
-
-    @wraps(method)
-    def wrapper(self, img, settings):
-        dtype = img.dtype
-        if dtype == np.float16:
-            img = img.astype(np.float32)
-        return method(self, img, settings).astype(dtype, copy=False)
-
-    return wrapper
-
-
 class Flip(BaseTransform):
     """
     Random Flipping transform.
@@ -94,7 +75,7 @@ class Flip(BaseTransform):
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
-        if self.axis == 1 and img.ndim == 3 and img.shape[2] in (2, 3, 4) and img.dtype == np.uint8:
+        if self.axis == 1 and img.ndim == 3 and img.shape[2] in (2, 3, 4):
             return cv2.flip(img, 1)
         return self._flip(img)
 
@@ -122,7 +103,7 @@ class Flip(BaseTransform):
             pts_data[:, 1] = pts.height - 1 - pts_data[:, 1]
         elif self.axis == 1:
             pts_data[:, 0] = pts.width - 1 - pts_data[:, 0]
-        elif self.axis == -1:
+        else:
             pts_data[:, 1] = pts.height - 1 - pts_data[:, 1]
             pts_data[:, 0] = pts.width - 1 - pts_data[:, 0]
 
@@ -217,12 +198,6 @@ class Pad(BaseTransform, PaddingPropertyHolder):
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
-        if self.pad_to is None:
-            return self._apply_img_or_mask(img, settings)
-        return self._process_img(img, settings)
-
-    @cv_image_handler
-    def _process_img(self, img: np.ndarray, settings: dict):
         return self._apply_img_or_mask(img, settings)
 
     def _apply_mask(self, mask: np.ndarray, settings: dict):
@@ -331,12 +306,6 @@ class Resize(BaseTransform, InterpolationPropertyHolder):
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
-        if self.resize_to is None:
-            return self._apply_img_or_mask(img, settings)
-        return self._process_img(img, settings)
-
-    @cv_image_handler
-    def _process_img(self, img: np.ndarray, settings: dict):
         return self._apply_img_or_mask(img, settings)
 
     def _apply_mask(self, mask: np.ndarray, settings: dict):
@@ -595,12 +564,6 @@ class RandomResizedCrop(BaseTransform, InterpolationPropertyHolder):
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
-        if self.resize_to is None:
-            return self._apply_img_or_mask(img, settings)
-        return self._process_img(img, settings)
-
-    @cv_image_handler
-    def _process_img(self, img: np.ndarray, settings: dict):
         return self._apply_img_or_mask(img, settings)
 
     def _apply_mask(self, mask: np.ndarray, settings: dict):

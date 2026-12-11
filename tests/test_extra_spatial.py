@@ -37,19 +37,6 @@ def _values(channels, dtype):
 
 @pytest.mark.parametrize("channels", [0, 1, 3, 5, 9])
 @pytest.mark.parametrize("name", list(TRANSFORMS))
-def test_float16_image_is_processed_like_the_float32_one(name, channels):
-    img = _values(channels, np.float16)
-
-    res = _apply(name, {"image": img})[0]
-    expected = _apply(name, {"image": img.astype(np.float32)})[0]
-
-    assert res.dtype == np.float16
-    assert res.shape == expected.shape
-    np.testing.assert_allclose(res.astype(np.float32), expected, rtol=2e-3, atol=2e-3)
-
-
-@pytest.mark.parametrize("channels", [0, 1, 3, 5, 9])
-@pytest.mark.parametrize("name", list(TRANSFORMS))
 def test_float16_mask_is_processed_like_the_float32_one(name, channels):
     mask = _values(channels, np.float16)
 
@@ -75,18 +62,11 @@ def test_float16_distance_map_is_processed_like_the_float32_one(name, channels):
     np.testing.assert_allclose(res.astype(np.float32), expected, rtol=2e-3, atol=2e-3)
 
 
-@pytest.mark.parametrize("name", ["resize", "random_resized_crop", "pad"])
-@pytest.mark.parametrize("dtype", [bool, np.int64, np.uint32, np.uint64])
-def test_image_of_a_type_which_opencv_cannot_process_is_rejected(name, dtype):
-    with pytest.raises(TypeError, match=np.dtype(dtype).name):
-        _apply(name, {"image": np.zeros((SIZE, SIZE, 3), dtype)})
-
-
 @pytest.mark.parametrize("name", ["flip_horizontal", "flip_vertical", "flip_both", "crop"])
 @pytest.mark.parametrize("dtype", [bool, np.int64, np.uint32, np.float16])
-def test_images_of_any_type_are_flipped_and_cropped_exactly(name, dtype):
+def test_images_and_masks_of_any_type_are_flipped_and_cropped_exactly(name, dtype):
     # Images have a limited set of dtypes (see ALLOWED_IMAGE_DTYPES), masks can have any numeric one
-    img = (_values(5, np.float32) > 5).astype(np.float16)
+    img = _values(5, np.float32).astype(np.uint16)
     mask = _values(5, np.float32).astype(dtype)
 
     res = _apply(name, {"image": img, "mask": mask})
