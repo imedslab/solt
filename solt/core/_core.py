@@ -263,7 +263,6 @@ class Stream(Serializable):
                 # The transforms of the stream must not change: the first one would get the matrices, the interpolation
                 # and the padding of the others. A shallow copy with its own state is enough, no arrays are copied.
                 trf = copy.copy(trf)
-                trf.ignore_fast_mode = True
                 trf.reset_state()
                 if trf.use_transform():
                     trf.sample_transform(data)
@@ -286,7 +285,7 @@ class Stream(Serializable):
             raise TypeError(f"{name} must be a number or None!")
         if not 0 <= value <= 1:
             raise ValueError(f"{name} must be between 0 and 1!")
-        return value
+        return value.item() if isinstance(value, np.generic) else value
 
     def _apply(self, data):
         """
@@ -452,8 +451,8 @@ class SelectiveStream(Stream):
         transforms : list
             List of k transforms to sample from
         n : int or tuple of int
-            How many transforms to sample. If tuple (or list), the number of transforms is chosen uniformly
-            from its values at every call, e.g. ``n=(1, 3)`` applies either 1 or 3 transforms.
+            How many transforms to sample. NumPy integers are accepted. If tuple (or list), the number of transforms is
+            chosen uniformly from its values at every call, e.g. ``n=(1, 3)`` applies either 1 or 3 transforms.
             Every value must be between 0 and the number of transforms.
         probs : list of float
             Probabilities of the transforms to sample. If None, the transforms will be sampled uniformly.
@@ -482,8 +481,13 @@ class SelectiveStream(Stream):
             n = tuple(n)
             if len(n) == 0:
                 raise ValueError("Tuple of numbers of transforms to sample must not be empty")
-            if not all(isinstance(x, int) and not isinstance(x, bool) for x in n):
+            if not all(isinstance(x, numbers.Integral) and not isinstance(x, bool) for x in n):
                 raise TypeError("Tuple of numbers of transforms to sample must contain only ints")
+            n = tuple(int(x) for x in n)
+        elif not isinstance(n, numbers.Integral):
+            raise TypeError("Number of transforms to sample must be an int or a tuple of ints")
+        else:
+            n = int(n)
         if any(x < 0 or x > len(transforms) for x in (n if isinstance(n, tuple) else (n,))):
             raise ValueError("Number of transforms to sample must be between 0 and the number of transforms")
         if probs is not None:

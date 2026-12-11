@@ -1,5 +1,6 @@
 """Geometric transforms defined by a transform matrix: rotations, shear, scaling, translation and projection."""
 
+import numbers
 import random
 from functools import wraps
 
@@ -11,6 +12,15 @@ from ..core import (
     Stream,
 )
 from ..utils import img_shape_checker, validate_numeric_range_parameter
+
+
+def _to_builtin_number(value):
+    """Converts NumPy numbers to the built-in ones, so that unsigned values do not overflow when negated."""
+    if isinstance(value, numbers.Integral):
+        return int(value)
+    if isinstance(value, numbers.Real):
+        return float(value)
+    return value
 
 
 class Rotate(MatrixTransform):
@@ -56,6 +66,7 @@ class Rotate(MatrixTransform):
             affine=True,
             ignore_fast_mode=ignore_fast_mode,
         )
+        angle_range = _to_builtin_number(angle_range)
         if isinstance(angle_range, (int, float)):
             angle_range = (-angle_range, angle_range)
 
@@ -93,7 +104,7 @@ class Rotate90(Rotate):
     ----------
     k : int
         How many times to rotate the data. If positive, indicates the clockwise direction.
-        Zero by default.
+        Zero by default. NumPy integers are accepted.
     p : float
         Probability of using this transform
 
@@ -103,14 +114,20 @@ class Rotate90(Rotate):
     """How the class should be stored in the registry"""
 
     def __init__(self, k=0, p=0.5, ignore_fast_mode=False):
-        if not isinstance(k, int):
+        if not isinstance(k, numbers.Integral):
             raise TypeError("Argument `k` must be an integer!")
+        k = int(k)
         super(Rotate90, self).__init__(p=p, angle_range=(k * 90, k * 90), ignore_fast_mode=ignore_fast_mode)
         self.k = k
 
     def reset_state(self):
         super(Rotate90, self).reset_state()
         self.state_dict["fused"] = False
+
+    def sample_transform_matrix(self, data):
+        super(Rotate90, self).sample_transform_matrix(data)
+        # The width and the height are swapped also if the rotation is fused with other transforms
+        self.state_dict["transposed"] = self.k % 2 == 1
 
     def _creates_padding(self):
         # The exact rotation by 90 degrees does not create any new pixels
@@ -214,6 +231,7 @@ class Shear(MatrixTransform):
             affine=True,
             ignore_fast_mode=ignore_fast_mode,
         )
+        range_x, range_y = _to_builtin_number(range_x), _to_builtin_number(range_y)
         if isinstance(range_x, (int, float)):
             range_x = (-range_x, range_x)
 
@@ -298,6 +316,7 @@ class Scale(MatrixTransform):
             ignore_fast_mode=ignore_fast_mode,
         )
 
+        range_x, range_y = _to_builtin_number(range_x), _to_builtin_number(range_y)
         if isinstance(range_x, (int, float)):
             range_x = (min(1, range_x), max(1, range_x))
 
@@ -393,6 +412,7 @@ class Translate(MatrixTransform):
             affine=True,
             ignore_fast_mode=ignore_fast_mode,
         )
+        range_x, range_y = _to_builtin_number(range_x), _to_builtin_number(range_y)
         if isinstance(range_x, (int, float)):
             range_x = (min(range_x, -range_x), max(range_x, -range_x))
 

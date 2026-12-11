@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from solt.constants import ALLOWED_INTERPOLATIONS, ALLOWED_PADDINGS
-from solt.utils import distance_map_border, distance_map_handler, img_shape_checker
+from solt.utils import distance_map_border, distance_map_handler, img_shape_checker, mask_handler
 
 from ._annotations import Keypoints
 from ._base_transforms import BaseTransform, InterpolationPropertyHolder, PaddingPropertyHolder
@@ -26,6 +26,14 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
 
     ``Translate`` keeps the size of the input in both cases: it moves the content and the keypoints together, and
     what leaves the frame is cut off.
+
+    A ``Stream`` with ``optimize_stack=True`` follows the same rule for the fused transform. ``Rotate90`` by an odd
+    number of quarter turns swaps the width and the height of the output also there.
+
+    Images and masks with more than 4 channels are warped in groups of at most 4 channels, since OpenCV gives wrong
+    values or fails with more channels. ``float16`` images and masks are warped in ``float32``, ``bool`` masks in
+    ``uint8``, and ``int64`` masks in ``int32``. The data, which OpenCV cannot warp with the interpolation (e.g.
+    ``int8`` or ``int32`` ones with the bilinear one, or ``uint32``), raises ``TypeError``.
 
     It is recommended to follow the geometric transforms with ``Crop`` (and ``Pad``, if the frame can get smaller than
     the crop), so that all the outputs have the same size.
@@ -76,6 +84,9 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
     def reset_state(self):
         BaseTransform.reset_state(self)
         self.state_dict["transform_matrix"] = np.eye(3)
+        # Whether the transform swaps the width and the height of the data, e.g. Rotate90 by an odd number of turns
+        self.state_dict["transposed"] = False
+        self.state_dict["fast_mode"] = False
 
     def fuse_with(self, trf):
         """
@@ -98,6 +109,8 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
         self.affine = self.affine and trf.affine
 
         self.state_dict["transform_matrix"] = trf.state_dict["transform_matrix"] @ self.state_dict["transform_matrix"]
+        self.state_dict["transposed"] = self.state_dict["transposed"] != trf.state_dict["transposed"]
+        self.state_dict["fast_mode"] = self.state_dict["fast_mode"] and trf.state_dict["fast_mode"]
 
     def sample_transform(self, data):
         """
@@ -112,26 +125,8 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
         self.sample_transform_matrix(data)  # Only this method needs to be implemented!
 
         # If we are in fast mode, we do not have to recompute the the new coordinate frame!
-        if "P" not in data.data_format and not self.ignore_fast_mode:
-            width = self.state_dict["w"]
-            height = self.state_dict["h"]
-            origin = [(width - 1) / 2, (height - 1) / 2]
-            # First, let's make sure that our transformation matrix is applied at the origin
-            transform_matrix_corr = MatrixTransform.move_transform_to_origin(
-                self.state_dict["transform_matrix"], origin
-            )
-            if MatrixTransform._is_pixel_grid_isometry(self.state_dict["transform_matrix"]):
-                # E.g. for a rotation by 90 degrees, when the width and the height have different parity, the centred
-                # transform moves the pixels in between the pixels. Half a pixel shift avoids the interpolation.
-                transform_matrix_corr[:2, 2] = np.floor(transform_matrix_corr[:2, 2] + 1e-6)
-            self.state_dict["h_new"], self.state_dict["w_new"] = (
-                self.state_dict["h"],
-                self.state_dict["w"],
-            )
-            self.state_dict["transform_matrix_corrected"] = transform_matrix_corr
-        else:
-            # With keypoints, the frame is recomputed from the transformed corners of the image
-            self.correct_transform()
+        self.state_dict["fast_mode"] = "P" not in data.data_format and not self.ignore_fast_mode
+        self.correct_transform()
 
     def _creates_padding(self):
         return True
@@ -228,9 +223,29 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
         """
 
     def correct_transform(self):
+        """
+        Computes the transform matrix and the size of the output from the sampled (and fused) transform matrix.
+
+        In the fast mode, the output has the size of the input (swapped, if the transform swaps the width and the
+        height), and the transform is applied around the centre of the data. Otherwise, the frame is recomputed from
+        the transformed corners of the image.
+
+        """
         h, w = self.state_dict["h"], self.state_dict["w"]
         tm = self.state_dict["transform_matrix"]
-        tm_corr, w_new, h_new = MatrixTransform.correct_for_frame_change(tm, w, h)
+        if not self.state_dict["fast_mode"]:
+            # With keypoints, the frame is recomputed from the transformed corners of the image
+            tm_corr, w_new, h_new = MatrixTransform.correct_for_frame_change(tm, w, h)
+        else:
+            h_new, w_new = (w, h) if self.state_dict["transposed"] else (h, w)
+            # First, let's make sure that our transformation matrix is applied at the origin
+            t_origin = np.array([[1, 0, -(w - 1) / 2], [0, 1, -(h - 1) / 2], [0, 0, 1]])
+            t_origin_back = np.array([[1, 0, (w_new - 1) / 2], [0, 1, (h_new - 1) / 2], [0, 0, 1]])
+            tm_corr = t_origin_back @ tm @ t_origin
+            if MatrixTransform._is_pixel_grid_isometry(tm):
+                # E.g. for a rotation by 90 degrees, when the width and the height have different parity, the centred
+                # transform moves the pixels in between the pixels. Half a pixel shift avoids the interpolation.
+                tm_corr[:2, 2] = np.floor(tm_corr[:2, 2] + 1e-6)
         self.state_dict["h_new"], self.state_dict["w_new"] = h_new, w_new
         self.state_dict["transform_matrix_corrected"] = tm_corr
 
@@ -272,13 +287,48 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
         h_new, w_new = self.state_dict["h_new"], self.state_dict["w_new"]
         interp, padding = self.parse_settings(settings)
         transf_m = self.state_dict["transform_matrix_corrected"]
-        return cv2.warpPerspective(img, transf_m, (w_new, h_new), flags=interp, borderMode=padding)
+
+        def warp(chunk):
+            return cv2.warpPerspective(chunk, transf_m, (w_new, h_new), flags=interp, borderMode=padding)
+
+        return self._warp_in_groups(warp, img)
 
     def _apply_img_or_mask_affine(self, img: np.ndarray, settings: dict):
         h_new, w_new = self.state_dict["h_new"], self.state_dict["w_new"]
         interp, padding = self.parse_settings(settings)
         transf_m = self.state_dict["transform_matrix_corrected"]
-        return cv2.warpAffine(img, transf_m[:2, :], (w_new, h_new), flags=interp, borderMode=padding)
+
+        def warp(chunk):
+            return cv2.warpAffine(chunk, transf_m[:2, :], (w_new, h_new), flags=interp, borderMode=padding)
+
+        return self._warp_in_groups(warp, img)
+
+    @staticmethod
+    def _warp_in_groups(warp, img: np.ndarray):
+        """
+        Warps the image or mask in groups of at most 4 channels, since OpenCV gives wrong values (and fails for the
+        bicubic interpolation) with more channels. Raises ``TypeError``, if OpenCV cannot warp the data.
+
+        """
+
+        def apply(chunk):
+            try:
+                res = warp(chunk)
+            except cv2.error as e:
+                raise TypeError(
+                    f"Matrix transforms cannot be applied to the data of type {chunk.dtype} "
+                    "with this interpolation and padding!"
+                ) from e
+            if res.dtype != chunk.dtype:
+                # E.g. OpenCV warps int64 and uint64 data as int32
+                raise TypeError(f"Matrix transforms cannot be applied to the data of type {chunk.dtype}!")
+            if chunk.ndim == 3 and res.ndim == 2:
+                res = res[:, :, np.newaxis]
+            return res
+
+        if img.ndim == 3 and img.shape[2] > 4:
+            return np.concatenate([apply(img[:, :, i : i + 4]) for i in range(0, img.shape[2], 4)], axis=2)
+        return apply(img)
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
@@ -300,8 +350,13 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
 
         """
 
-        return self._apply_img_or_mask(img, settings)
+        dtype = img.dtype
+        if dtype == np.float16:
+            # Most of OpenCV does not support float16
+            img = img.astype(np.float32)
+        return self._apply_img_or_mask(img, settings).astype(dtype, copy=False)
 
+    @mask_handler
     def _apply_mask(self, mask: np.ndarray, settings: dict):
         """
         Abstract method, which defines the transform's behaviour when it is applied to masks HxW.
