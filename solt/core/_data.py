@@ -335,9 +335,9 @@ class DataContainer(object):
             raise ValueError("Size of the std vector does not match the number of channels")
 
         if isinstance(mean, (list, tuple)):
-            mean = torch.tensor(mean).view(img.size(0), 1, 1)
+            mean = torch.tensor(mean).view(img.size(0), 1, 1).float()
         if isinstance(std, (list, tuple)):
-            std = torch.tensor(std).view(img.size(0), 1, 1)
+            std = torch.tensor(std).view(img.size(0), 1, 1).float()
 
         if isinstance(mean, np.ndarray):
             mean = torch.from_numpy(mean).view(img.size(0), 1, 1).float()
@@ -349,6 +349,10 @@ class DataContainer(object):
     def to_torch(self, as_dict=False, scale_keypoints=True, normalize=False, mean=None, std=None):
         """
         This method converts the DataContainer Content into a dict or a list PyTorch objects
+
+        Images are converted to ``CxHxW`` tensors in the 0-1 range: ``uint8`` images are divided by 255 and
+        ``uint16`` images by 65535. Floating point images are taken to be in the 0-1 range already, so they are
+        not divided and keep their dtype.
 
         Parameters
         ----------
@@ -363,11 +367,13 @@ class DataContainer(object):
         scale_keypoints : bool
             Whether to scale keypoints to 0-1 range. ``True`` by default.
         normalize : bool
-            Whether to subtract mean
+            Whether to subtract the mean and divide by the std
         mean : torch.Tensor
-            Mean to subtract. If None, then the ImageNet mean will be subtracted.
+            Mean to subtract. If None, then the ImageNet mean will be subtracted. For 1-channel images, the average
+            of the ImageNet mean over the channels is used.
         std : torch.Tensor
-            Std to subtract. If None, then the ImageNet std will be subtracted.
+            Std to divide by. If None, then the ImageNet std will be used. For 1-channel images, the average of the
+            ImageNet std over the channels is used.
         """
         res_dict = {
             "images": list(),
@@ -380,22 +386,28 @@ class DataContainer(object):
         not_as_dict = []
         for el, f in zip(self.__data, self.__fmt):
             if f == "I":
-                scale = 255.0
-                if el.dtype == np.uint16:
-                    scale = 65535.0
-                    el = el.astype(np.float32)
                 if el.ndim == 2:
                     # HxW (grayscale) -> HxWx1
                     el = el[:, :, np.newaxis]
-                img = torch.from_numpy(el.transpose((2, 0, 1))).div(scale)
+                el = el.transpose((2, 0, 1))
+                if np.issubdtype(el.dtype, np.floating):
+                    # Already in 0-1. The copy protects the caller's array from the in-place normalization
+                    img = torch.from_numpy(el.copy())
+                elif el.dtype == np.uint16:
+                    img = torch.from_numpy(el.astype(np.float32)).div(65535.0)
+                else:
+                    img = torch.from_numpy(el).div(255.0)
                 if normalize:
-                    if mean is None or std is None:
-                        mean, std = self.__imagenet_mean, self.__imagenet_std
-                    else:
-                        mean, std = self.wrap_mean_std(img, mean, std)
+                    # The defaults are per image, as they depend on the number of channels
+                    img_mean, img_std = self.__imagenet_mean, self.__imagenet_std
+                    if img.size(0) == 1:
+                        img_mean, img_std = img_mean.mean(0, keepdim=True), img_std.mean(0, keepdim=True)
+                    img_mean, img_std = self.wrap_mean_std(
+                        img, img_mean if mean is None else mean, img_std if std is None else std
+                    )
 
-                    img.sub_(mean)
-                    img.div_(std)
+                    img.sub_(img_mean)
+                    img.div_(img_std)
                 res_dict["images"].append(img)
                 not_as_dict.append(img)
 
@@ -406,7 +418,8 @@ class DataContainer(object):
                 res_dict["masks" if f == "M" else "distance_maps"].append(mask)
                 not_as_dict.append(mask)
             elif f == "P":
-                landmarks = torch.from_numpy(el.data).float()
+                # astype always copies, so the scaling below does not change the keypoints of the container
+                landmarks = torch.from_numpy(el.data.astype(np.float32))
                 if scale_keypoints:
                     landmarks[:, 0] /= el.width - 1
                     landmarks[:, 1] /= el.height - 1
