@@ -11,6 +11,7 @@ import solt.transforms as slt
 SIZE = 16
 
 # Interpolation and padding are set for the whole stream, so that every transform can be tested with every mode
+INTERPOLATIONS = ("nearest", "bilinear", "bicubic")
 MATRIX_TRANSFORMS = {
     "rotate": lambda: slt.Rotate(angle_range=(30, 30), p=1),
     "shear": lambda: slt.Shear(range_x=(0.3, 0.3), range_y=(0.1, 0.1), p=1),
@@ -43,16 +44,17 @@ def _data(kind, channels, dtype):
 
 @pytest.mark.parametrize("optimize_stack", [False, True], ids=["plain", "fused"])
 @pytest.mark.parametrize("padding", ["z", "r"])
-@pytest.mark.parametrize("interpolation", ["nearest", "bilinear", "bicubic"])
 @pytest.mark.parametrize("name", list(MATRIX_TRANSFORMS))
 @pytest.mark.parametrize("channels", [5, 8])
-@pytest.mark.parametrize("kind, dtype", [("image", np.uint8), ("image", np.uint16), ("mask", np.uint8)])
+@pytest.mark.parametrize(
+    "kind, dtype, interpolation",
+    # Masks are always interpolated by the nearest neighbours, unless it is set in the item settings
+    [("image", dtype, interpolation) for dtype in (np.uint8, np.uint16) for interpolation in INTERPOLATIONS]
+    + [("mask", np.uint8, "nearest")],
+)
 def test_many_channels_are_warped_like_every_channel_alone(
-    kind, dtype, channels, name, interpolation, padding, optimize_stack
+    kind, dtype, interpolation, channels, name, padding, optimize_stack
 ):
-    if kind == "mask" and interpolation != "nearest":
-        # Masks are always interpolated by the nearest neighbours, unless it is set in the item settings
-        pytest.skip("not a mask setting")
     stream = _stream(name, interpolation, padding, optimize_stack)
     data = _data(kind, channels, dtype)
     key = next(iter(data))
