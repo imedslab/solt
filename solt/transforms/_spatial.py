@@ -54,7 +54,7 @@ class Flip(BaseTransform):
         if self.axis == 0:
             return np.ascontiguousarray(img[::-1, ...])
         elif self.axis == 1:
-            if img.shape[2] > 1 and img.dtype == np.uint8:
+            if img.ndim == 3 and img.shape[2] > 1 and img.dtype == np.uint8:
                 return cv2.flip(img, 1)
             return np.ascontiguousarray(img[:, ::-1, ...])
         else:
@@ -360,8 +360,8 @@ class Crop(BaseTransform):
                 raise ValueError("Crop size must be less than the image size")
 
             if self.crop_mode == "r":
-                self.state_dict["x"] = int(random.random() * (w - self.crop_to[0]))
-                self.state_dict["y"] = int(random.random() * (h - self.crop_to[1]))
+                self.state_dict["x"] = int(random.random() * (w - self.crop_to[0] + 1))
+                self.state_dict["y"] = int(random.random() * (h - self.crop_to[1] + 1))
             elif self.crop_mode == "c":
                 self.state_dict["x"] = w // 2 - self.crop_to[0] // 2
                 self.state_dict["y"] = h // 2 - self.crop_to[1] // 2

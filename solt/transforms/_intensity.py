@@ -15,6 +15,24 @@ from ..utils import (
     validate_parameter,
 )
 
+# The ratio of the intensity ranges of uint16 and uint8 images: 65535 / 255
+_UINT16_SCALE = 257
+
+
+def _linear_lut(shift, contrast=1.0, dtype=np.uint8):
+    """Look-up table of the linear intensity change ``x * contrast + shift`` for all the intensities of ``dtype``."""
+    max_value = np.iinfo(dtype).max
+    lut = np.arange(0, max_value + 1) * contrast + shift
+    return np.clip(lut, 0, max_value).astype(dtype)
+
+
+def _apply_lut(img, lut):
+    """Replaces every intensity of the image by its value in the look-up table."""
+    if img.dtype == np.uint16:
+        # cv2.LUT supports 8-bit images only
+        return lut.take(img)
+    return cv2.LUT(img, lut)
+
 
 class GammaCorrection(ImageTransform):
     """
@@ -26,7 +44,7 @@ class GammaCorrection(ImageTransform):
         Probability of applying this transform,
     gamma_range : tuple or float or None
         Gain of the noise. Indicates percentage of indices, which will be changed.
-        If float, then ``gain_range = (1-gamma_range, 1+gamma_range)``.
+        If float, then ``gain_range = (1-gamma_range, 1+gamma_range)``. The values must be positive.
     data_indices : tuple or None
         Indices of the images within the data container to which this transform needs to be applied.
         Every element within the tuple must be integer numbers.
@@ -46,6 +64,8 @@ class GammaCorrection(ImageTransform):
             gamma_range = (1 - gamma_range, 1 + gamma_range)
 
         self.gamma_range = validate_numeric_range_parameter(gamma_range, self._default_range, 0)
+        if self.gamma_range[0] == 0:
+            raise ValueError("Gamma must be positive!")
 
     def sample_transform(self, data):
         gamma = random.uniform(self.gamma_range[0], self.gamma_range[1])
@@ -56,7 +76,10 @@ class GammaCorrection(ImageTransform):
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
-        return cv2.LUT(img, self.state_dict["LUT"])
+        if img.dtype == np.uint16:
+            lut = (np.arange(0, 65536) / 65535.0) ** (1.0 / self.state_dict["gamma"]) * 65535
+            return _apply_lut(img, np.rint(lut).astype(np.uint16))
+        return _apply_lut(img, self.state_dict["LUT"])
 
 
 class Contrast(ImageTransform):
@@ -94,13 +117,13 @@ class Contrast(ImageTransform):
 
     def sample_transform(self, data):
         contrast_mul = random.uniform(self.contrast_range[0], self.contrast_range[1])
-        lut = np.arange(0, 256) * contrast_mul
-        lut = np.clip(lut, 0, 255).astype("uint8")
-        self.state_dict = {"contrast_mul": contrast_mul, "LUT": lut}
+        self.state_dict = {"contrast_mul": contrast_mul, "LUT": _linear_lut(0, contrast_mul)}
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
-        return cv2.LUT(img, self.state_dict["LUT"])
+        if img.dtype == np.uint16:
+            return _apply_lut(img, _linear_lut(0, self.state_dict["contrast_mul"], np.uint16))
+        return _apply_lut(img, self.state_dict["LUT"])
 
 
 class HSV(ImageTransform):
@@ -173,11 +196,14 @@ class Brightness(ImageTransform):
     p : float
         Probability of applying this transform,
     brightness_range: tuple or None
-        brightness_range shift range. If None, then ``brightness_range=(0, 0)``.
+        brightness_range shift range. If None, then ``brightness_range=(0, 0)``. The shift is given in the
+        intensities of uint8 images (0-255). For uint16 images it is multiplied by 257 (65535 / 255), so that the
+        same range gives the same change of brightness for both types.
     relative : bool
         Whether the shift is relative to the mean intensity of the image. If ``True``, the values of
         ``brightness_range`` are fractions of the mean, e.g. ``(-0.2, 0.2)`` changes the brightness by up to 20% of
-        the mean intensity of every image. ``False`` by default.
+        the mean intensity of every image. The values are not multiplied by 257 for uint16 images, since the mean
+        already has the intensity range of the image. ``False`` by default.
     data_indices : tuple or None
         Indices of the images within the data container to which this transform needs to be applied.
         Every element within the tuple must be integer numbers.
@@ -202,23 +228,28 @@ class Brightness(ImageTransform):
         return validate_numeric_range_parameter(brightness_range, Brightness._default_range), relative
 
     @staticmethod
-    def _lut(shift, contrast=1.0):
-        """Look-up table of the linear intensity change ``x * contrast + shift``."""
-        lut = np.arange(0, 256) * contrast + shift
-        return np.clip(lut, 0, 255).astype("uint8")
+    def _change_intensity(img, state_dict, relative, contrast=1.0):
+        """Applies ``x * contrast + brightness`` to the image, using the sampled parameters."""
+        if img.dtype != np.uint16 and not relative:
+            return _apply_lut(img, state_dict["LUT"])
+
+        dtype = np.uint16 if img.dtype == np.uint16 else np.uint8
+        if relative:
+            shift = state_dict["brightness_fact"] * img.mean()
+        else:
+            shift = state_dict["brightness_fact"] * _UINT16_SCALE
+        return _apply_lut(img, _linear_lut(shift, contrast, dtype))
 
     def sample_transform(self, data):
         brightness_fact = random.uniform(self.brightness_range[0], self.brightness_range[1])
         self.state_dict = {"brightness_fact": brightness_fact}
         if not self.relative:
             # The shift does not depend on the image
-            self.state_dict["LUT"] = Brightness._lut(brightness_fact)
+            self.state_dict["LUT"] = _linear_lut(brightness_fact)
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
-        if self.relative:
-            return cv2.LUT(img, Brightness._lut(self.state_dict["brightness_fact"] * img.mean()))
-        return cv2.LUT(img, self.state_dict["LUT"])
+        return Brightness._change_intensity(img, self.state_dict, self.relative)
 
 
 class BrightnessContrast(ImageTransform):
@@ -231,7 +262,8 @@ class BrightnessContrast(ImageTransform):
     Parameters
     ----------
     brightness_range: tuple or None
-        Brightness shift range. If None, then ``brightness_range=(0, 0)``.
+        Brightness shift range. If None, then ``brightness_range=(0, 0)``. For uint16 images the shift is
+        multiplied by 257. See ``Brightness``.
     contrast_range : tuple or float or None
         Contrast multiplier range. If float, then ``contrast_range = (1-contrast_range, 1+contrast_range)``.
         If None, then ``contrast_range=(1, 1)``.
@@ -260,14 +292,11 @@ class BrightnessContrast(ImageTransform):
         self.state_dict = {"contrast_mul": contrast_mul, "brightness_fact": brightness_fact}
         if not self.relative:
             # The look-up table does not depend on the image
-            self.state_dict["LUT"] = Brightness._lut(brightness_fact, contrast_mul)
+            self.state_dict["LUT"] = _linear_lut(brightness_fact, contrast_mul)
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
-        if self.relative:
-            shift = self.state_dict["brightness_fact"] * img.mean()
-            return cv2.LUT(img, Brightness._lut(shift, self.state_dict["contrast_mul"]))
-        return cv2.LUT(img, self.state_dict["LUT"])
+        return Brightness._change_intensity(img, self.state_dict, self.relative, self.state_dict["contrast_mul"])
 
 
 class IntensityRemap(ImageTransform):
@@ -356,7 +385,7 @@ class CvtColor(ImageTransform):
         self.mode = validate_parameter(mode, ALLOWED_COLOR_CONVERSIONS, "none", heritable=False)
         if not isinstance(keep_dim, bool):
             raise TypeError("Incorrect type of keepdim")
-        self.keepdim = keep_dim
+        self.keep_dim = keep_dim
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
@@ -376,7 +405,7 @@ class CvtColor(ImageTransform):
                 return img
             elif img.shape[-1] == 3:
                 res = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
-                if not self.keepdim:
+                if not self.keep_dim:
                     return res
                 return np.dstack((res, res, res))
         raise ValueError(f"CvtColor supports images with 1 or 3 channels, got {img.shape[-1]} channels")

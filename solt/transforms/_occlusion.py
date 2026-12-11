@@ -1,5 +1,6 @@
 """Transforms, which drop parts of images: CutOut and GridMask."""
 
+import numbers
 import random
 
 import cv2
@@ -152,7 +153,7 @@ class GridMask(ImageTransform):
     Parameters
     ----------
     d_range: tuple or None
-        The range of the unit size d. The d is chosen between ``(d_range[0], d_range[1])``, both inclusive.
+        The range of the unit size d, two ints. The d is chosen between ``(d_range[0], d_range[1])``, both inclusive.
         If None, then the d is chosen between ``(1, 10)``.
     ratio: float
         The ratio of the width of the kept lines to the unit size d, between 0 and 1. The dropped squares have the side
@@ -190,6 +191,8 @@ class GridMask(ImageTransform):
             d_range = (1, 10)
 
         self.d_range = validate_numeric_range_parameter(d_range, (1, np.inf), min_val=1)
+        if not all(isinstance(d, numbers.Integral) for d in self.d_range):
+            raise TypeError("d_range must be a range of two int!")
 
         if not 0 <= ratio <= 1:
             raise ValueError("Ratio must be between 0 and 1")
@@ -198,6 +201,8 @@ class GridMask(ImageTransform):
 
         if rotate is None:
             rotate = 0
+        if isinstance(rotate, list):
+            rotate = tuple(rotate)
 
         if not isinstance(rotate, int) and not isinstance(rotate, tuple):
             raise TypeError("Rotate must be an int or a tuple of int")
