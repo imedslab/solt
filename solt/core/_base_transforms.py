@@ -8,6 +8,7 @@ import numpy as np
 
 from solt.constants import ALLOWED_INTERPOLATIONS, ALLOWED_PADDINGS
 from solt.utils import Serializable, validate_parameter
+from solt.utils._utils import _to_builtin
 
 from ._annotations import BoundingBoxes, Keypoints
 from ._data import DataContainer
@@ -20,9 +21,11 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
     Parameters
     ----------
     p : float or None
-        Probability of executing this transform, between 0 and 1. If None, then ``p=0.5``.
+        Probability of executing this transform, between 0 and 1. If None, then ``p=0.5``. NumPy numbers are
+        converted to the built-in ones.
     data_indices : tuple or None
-        Indices where the transforms need to be applied
+        Indices where the transforms need to be applied. The indices can be built-in or NumPy integers. When the
+        transform is applied, they must be smaller than the number of items in the data container.
     """
 
     def __init__(self, p=None, data_indices=None):
@@ -33,15 +36,16 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
         if not 0 <= p <= 1:
             raise ValueError("Probability must be between 0 and 1!")
 
-        self.p = p
+        self.p = _to_builtin(p)
         if data_indices is not None and not isinstance(data_indices, tuple):
             raise TypeError("Data indices must be a tuple!")
         if isinstance(data_indices, tuple):
             for el in data_indices:
-                if not isinstance(el, int):
+                if not isinstance(el, (int, np.integer)):
                     raise TypeError("Data indices must be integers!")
                 if el < 0:
                     raise ValueError("Data indices must be >= 0!")
+            data_indices = tuple(int(el) for el in data_indices)
 
         self.data_indices = data_indices
 
@@ -99,7 +103,17 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
         out : DataContainer
             Result
 
+
+        Raises
+        ------
+        ValueError
+            If ``data_indices`` of the transform are not smaller than the number of items in the data container.
+
         """
+        if self.data_indices is not None and any(i >= len(data) for i in self.data_indices):
+            raise ValueError(
+                f"Data indices {self.data_indices} are out of range for a data container with {len(data)} items!"
+            )
         if self._creates_padding():
             BaseTransform._check_reflective_padding(data)
 
@@ -195,9 +209,9 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
             Whether to normalize the resulting tensor. If mean or std args are None,
             ImageNet statistics will be used
         mean : None or tuple of float or np.ndarray or torch.FloatTensor
-            Mean to subtract for the converted tensor
+            Mean to subtract for the converted tensor. A 1-D tensor is treated like a tuple.
         std : None or tuple of float or np.ndarray or torch.FloatTensor
-            Mean to subtract for the converted tensor
+            Std to divide by for the converted tensor. A 1-D tensor is treated like a tuple.
 
         Returns
         -------

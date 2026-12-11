@@ -176,7 +176,8 @@ def from_yaml(s):
     Parameters
     ----------
     s : str or pathlib.Path
-        Path to the yaml object.
+        Yaml string or path to a ``.yaml`` or ``.yml`` file. Path can be stored as a string or as a pathlib object.
+        A missing file raises ``FileNotFoundError``.
 
     Returns
     -------
@@ -185,7 +186,7 @@ def from_yaml(s):
 
     """
     s = str(s)
-    if s.endswith(".yaml"):
+    if s.endswith((".yaml", ".yml")):
         with open(s, "r") as f:
             d = yaml.safe_load(f.read())
     else:

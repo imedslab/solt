@@ -327,7 +327,7 @@ class DataContainer(object):
 
         if not isinstance(std, (tuple, list, np.ndarray, torch.FloatTensor)):
             raise TypeError(
-                f"Unknown type ({type(mean)}) of mean vector! " f"Expected tuple, list, np.ndarray or torch.FloatTensor"
+                f"Unknown type ({type(std)}) of std vector! " f"Expected tuple, list, np.ndarray or torch.FloatTensor"
             )
         if len(mean) != img.size(0):
             raise ValueError("Size of the mean vector does not match the number of channels")
@@ -343,6 +343,12 @@ class DataContainer(object):
             mean = torch.from_numpy(mean).view(img.size(0), 1, 1).float()
         if isinstance(std, np.ndarray):
             std = torch.from_numpy(std).view(img.size(0), 1, 1).float()
+
+        # A 1-D tensor is a vector of the channels, like a tuple. Otherwise, it would broadcast over the width
+        if isinstance(mean, torch.Tensor) and mean.ndim == 1:
+            mean = mean.view(img.size(0), 1, 1)
+        if isinstance(std, torch.Tensor) and std.ndim == 1:
+            std = std.view(img.size(0), 1, 1)
 
         return mean, std
 
@@ -365,15 +371,16 @@ class DataContainer(object):
             detection models of torchvision.
             The same applies to a singular case/
         scale_keypoints : bool
-            Whether to scale keypoints to 0-1 range. ``True`` by default.
+            Whether to scale keypoints to 0-1 range. ``True`` by default. Along an image side of one pixel, the
+            coordinates become 0.
         normalize : bool
             Whether to subtract the mean and divide by the std
-        mean : torch.Tensor
-            Mean to subtract. If None, then the ImageNet mean will be subtracted. For 1-channel images, the average
-            of the ImageNet mean over the channels is used.
-        std : torch.Tensor
-            Std to divide by. If None, then the ImageNet std will be used. For 1-channel images, the average of the
-            ImageNet std over the channels is used.
+        mean : None or tuple of float or np.ndarray or torch.FloatTensor
+            Mean to subtract. A 1-D tensor is treated like a tuple. If None, then the ImageNet mean will be
+            subtracted. For 1-channel images, the average of the ImageNet mean over the channels is used.
+        std : None or tuple of float or np.ndarray or torch.FloatTensor
+            Std to divide by. A 1-D tensor is treated like a tuple. If None, then the ImageNet std will be used.
+            For 1-channel images, the average of the ImageNet std over the channels is used.
         """
         res_dict = {
             "images": list(),
@@ -394,9 +401,10 @@ class DataContainer(object):
                     # Already in 0-1. The copy protects the caller's array from the in-place normalization
                     img = torch.from_numpy(el.copy())
                 elif el.dtype == np.uint16:
-                    img = torch.from_numpy(el.astype(np.float32)).div(65535.0)
+                    img = torch.from_numpy(np.ascontiguousarray(el, dtype=np.float32)).div(65535.0)
                 else:
-                    img = torch.from_numpy(el).div(255.0)
+                    # Arrays with negative strides, e.g. reversed channels, cannot be converted into tensors
+                    img = torch.from_numpy(np.ascontiguousarray(el)).div(255.0)
                 if normalize:
                     # The defaults are per image, as they depend on the number of channels
                     img_mean, img_std = self.__imagenet_mean, self.__imagenet_std
@@ -414,15 +422,20 @@ class DataContainer(object):
             elif f == "M" or f == "D":
                 # HxW -> 1xHxW, HxWxC -> CxHxW
                 el = el[np.newaxis] if el.ndim == 2 else el.transpose((2, 0, 1))
-                mask = torch.from_numpy(np.ascontiguousarray(el)).float()
+                # Always a copy, so that in-place operations with the tensor do not change the (read-only) array
+                mask = torch.from_numpy(np.array(el, dtype=np.float32, order="C"))
                 res_dict["masks" if f == "M" else "distance_maps"].append(mask)
                 not_as_dict.append(mask)
             elif f == "P":
                 # astype always copies, so the scaling below does not change the keypoints of the container
                 landmarks = torch.from_numpy(el.data.astype(np.float32))
                 if scale_keypoints:
-                    landmarks[:, 0] /= el.width - 1
-                    landmarks[:, 1] /= el.height - 1
+                    # Along a side of one pixel, all the coordinates are 0 (instead of a division by zero)
+                    for axis, size in enumerate((el.width, el.height)):
+                        if size > 1:
+                            landmarks[:, axis] /= size - 1
+                        else:
+                            landmarks[:, axis] = 0
                 res_dict["keypoints_array"].append(landmarks)
                 not_as_dict.append(landmarks)
             elif f == "B":
@@ -502,15 +515,22 @@ class DataContainer(object):
     def __len__(self):
         return len(self.__data)
 
-    def __eq__(self, other):
-        fmt_equal = self.data_format == other.data_format
-        data_equal = True
-        for d1, d2 in zip(self.data, other.data):
-            if isinstance(d1, np.ndarray):
-                data_equal = data_equal and np.array_equal(d1, d2)
-            elif isinstance(d1, Keypoints):
-                data_equal = data_equal and (d1 == d2)
-            else:
-                data_equal = data_equal and d1 == d2
+    @staticmethod
+    def _items_equal(first, second):
+        """Compares two data items of the same type. The result does not depend on the order of the arguments."""
+        if isinstance(first, np.ndarray) or isinstance(second, np.ndarray):
+            return isinstance(first, np.ndarray) and isinstance(second, np.ndarray) and np.array_equal(first, second)
+        if isinstance(first, torch.Tensor) or isinstance(second, torch.Tensor):
+            return isinstance(first, torch.Tensor) and isinstance(second, torch.Tensor) and torch.equal(first, second)
+        return first == second
 
-        return fmt_equal and data_equal
+    def __eq__(self, other):
+        """
+        Compares the formats and the items of the containers. The transform settings are not compared.
+        A container is not equal to objects of other types.
+        """
+        if not isinstance(other, DataContainer):
+            return False
+        if self.data_format != other.data_format:
+            return False
+        return all(self._items_equal(d1, d2) for d1, d2 in zip(self.data, other.data))
