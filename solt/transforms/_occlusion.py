@@ -121,8 +121,8 @@ class CutOut(ImageTransform):
             cut_size_y = CutOut._sample_size(self.cutout_size[1], h)
             self.state_dict["cut_size_x"].append(cut_size_x)
             self.state_dict["cut_size_y"].append(cut_size_y)
-            self.state_dict["x"].append(int(random.random() * (w - cut_size_x)))
-            self.state_dict["y"].append(int(random.random() * (h - cut_size_y)))
+            self.state_dict["x"].append(int(random.random() * (w - cut_size_x + 1)))
+            self.state_dict["y"].append(int(random.random() * (h - cut_size_y + 1)))
 
     def __cutout_img(self, img):
         for x, y, cut_size_x, cut_size_y in zip(

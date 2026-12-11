@@ -138,10 +138,10 @@ def test_cutout_fixed_size_keeps_the_random_sequence():
     random.seed(0)
     random.random()  # Whether to apply the transform
     expected = [
+        int(random.random() * 18),
         int(random.random() * 17),
-        int(random.random() * 16),
+        int(random.random() * 18),
         int(random.random() * 17),
-        int(random.random() * 16),
     ]
     xy = [v for pair in zip(trf.state_dict["x"], trf.state_dict["y"]) for v in pair]
     assert xy == expected
