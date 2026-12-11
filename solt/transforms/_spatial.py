@@ -49,12 +49,16 @@ def _resize(img, resize_to, interpolation):
 
 
 def _signed(pts_data):
-    """Returns the coordinates in the type, which can store negative values, so that unsigned ones do not wrap around.
+    """Returns the coordinates in a type, which is wide enough for the arithmetic of the transforms, so that the
+    integer types (8 and 16 bit ones, unsigned ones) do not overflow or wrap around.
 
-    The result is always a copy, so the coordinates of the caller stay unchanged.
+    Integers become ``int64``, and ``uint64`` becomes ``float64``. The result is always a copy, so the coordinates of
+    the caller stay unchanged.
     """
-    if pts_data.dtype.kind == "u":
-        return pts_data.astype(np.result_type(pts_data.dtype, np.int64))
+    if pts_data.dtype == np.uint64:
+        return pts_data.astype(np.float64)
+    if pts_data.dtype.kind in "iu":
+        return pts_data.astype(np.int64)
     return pts_data.copy()
 
 
@@ -63,6 +67,36 @@ def _to_ints(value):
     if isinstance(value, (tuple, list)):
         return type(value)(_to_int(v) for v in value)
     return _to_int(value)
+
+
+_MIN_SIDE = 2
+"""The smallest size of a side of the data, which SOLT supports."""
+
+
+def _validate_size(owner, name, value, keep_int=False):
+    """Validates a target size: ``None``, an int or a pair of ints ``(width, height)``, each at least 2.
+
+    NumPy integers are accepted and converted to ``int``, ``bool`` is rejected. A list becomes a tuple. An int
+    becomes a pair, unless ``keep_int`` is ``True``.
+    """
+    if value is None:
+        return None
+    expected = f"{owner}: {name} must be an int or a pair of int (width, height), each >= {_MIN_SIDE}"
+    if isinstance(value, list):
+        value = tuple(value)
+    items = value if isinstance(value, tuple) else (value,)
+    for item in items:
+        if isinstance(item, (bool, np.bool_)) or not isinstance(item, numbers.Integral):
+            raise TypeError(f"{expected}, got {value!r} of type {type(value).__name__}")
+    value = _to_ints(value)
+    items = value if isinstance(value, tuple) else (value,)
+    if isinstance(value, tuple) and len(value) != 2:
+        raise ValueError(f"{expected}, got {value!r}")
+    if any(item < _MIN_SIDE for item in items):
+        raise ValueError(f"{expected}, got {value!r}")
+    if isinstance(value, int) and not keep_int:
+        return (value, value)
+    return value
 
 
 class Flip(BaseTransform):
@@ -76,6 +110,8 @@ class Flip(BaseTransform):
     axis : int
         Axis of flip. Here, 1 stands for horizontal flipping, 0 stands for the vertical one. -1 stands for
         both axes.
+    data_indices : tuple of int or None
+        Indices of the items of the data, to which the transform is applied. If None, it is applied to all of them.
     """
 
     serializable_name = "flip"
@@ -132,20 +168,28 @@ class Pad(BaseTransform, PaddingPropertyHolder):
     Parameters
     ----------
     pad_to : tuple or int or None
-        Target size ``(width_new, height_new)``.
-        The padding is computed using the following equations:
+        Target size ``(width_new, height_new)``, each side at least 2 pixels. If ``int``, the target is square.
+        The padding is computed using the following equations, where ``w`` and ``h`` are the width and the height
+        of the data. A side, which is already larger than the target, stays as is.
 
-        ``left_pad = (pad_to[0] - w) // 2``
-        ``right_pad = (pad_to[0] - w) // 2 + (pad_to[0] - w) % 2``
-        ``top_pad = (pad_to[1] - h) // 2``
-        ``bottom_pad = (pad_to[1] - h) // 2 + (pad_to[1] - h) % 2``
+        * ``left_pad = (pad_to[0] - w) // 2``
+        * ``right_pad = (pad_to[0] - w) // 2 + (pad_to[0] - w) % 2``
+        * ``top_pad = (pad_to[1] - h) // 2``
+        * ``bottom_pad = (pad_to[1] - h) // 2 + (pad_to[1] - h) % 2``
+
+        The odd extra pixel goes to the right and to the bottom. The centre ``Crop`` uses the same offsets
+        (``(w - crop_to[0]) // 2``), so ``Crop`` of the original size undoes ``Pad`` exactly.
 
     padding : str
         Padding type. Reflective padding cannot be used with keypoints or bounding boxes.
 
     See also
     --------
-    solt.constants.allowed_paddings
+    solt.constants.ALLOWED_PADDINGS
+
+    Notes
+    -----
+    Images, masks and distance maps need at least 2 pixels per side.
 
     """
 
@@ -156,13 +200,7 @@ class Pad(BaseTransform, PaddingPropertyHolder):
         BaseTransform.__init__(self, p=1)
         PaddingPropertyHolder.__init__(self, padding)
 
-        pad_to = _to_ints(pad_to)
-        if not isinstance(pad_to, (tuple, list, int)) and (pad_to is not None):
-            raise TypeError(
-                f"Pad: pad_to must be an int, a tuple, a list or None, got {pad_to!r} of type {type(pad_to).__name__}"
-            )
-        if isinstance(pad_to, int):
-            pad_to = (pad_to, pad_to)
+        pad_to = _validate_size("Pad", "pad_to", pad_to)
 
         self.pad_to = pad_to
 
@@ -258,7 +296,8 @@ class Resize(BaseTransform, InterpolationPropertyHolder):
     Parameters
     ----------
     resize_to : list or tuple or int or None
-        Target size ``(width_new, height_new)``. If ``int``, the output is square, unless ``keep_ar`` is ``True``.
+        Target size ``(width_new, height_new)``, each side at least 2 pixels. If ``int``, the output is square, unless
+        ``keep_ar`` is ``True``.
     interpolation : str
         Interpolation type.
     keep_ar : bool
@@ -270,7 +309,7 @@ class Resize(BaseTransform, InterpolationPropertyHolder):
 
     See also
     --------
-    solt.constants.allowed_interpolations
+    solt.constants.ALLOWED_INTERPOLATIONS
 
     """
 
@@ -280,13 +319,7 @@ class Resize(BaseTransform, InterpolationPropertyHolder):
     def __init__(self, resize_to=None, interpolation="bilinear", keep_ar=False, height_first=True):
         BaseTransform.__init__(self, p=1)
         InterpolationPropertyHolder.__init__(self, interpolation=interpolation)
-        resize_to = _to_ints(resize_to)
-        if resize_to is not None:
-            if not isinstance(resize_to, (tuple, list, int)) and (resize_to is not None):
-                raise TypeError(
-                    f"Resize: resize_to must be an int, a tuple, a list or None, got {resize_to!r} "
-                    f"of type {type(resize_to).__name__}"
-                )
+        resize_to = _validate_size("Resize", "resize_to", resize_to, keep_int=True)
 
         self.resize_to = resize_to
         self.keep_ar = keep_ar
@@ -376,10 +409,12 @@ class Crop(BaseTransform):
     Parameters
     ----------
     crop_to : tuple or int or None
-        Size of the crop ``(width_new, height_new)``. If ``int``, then a square crop will be made.
+        Size of the crop ``(width_new, height_new)``, each side at least 2 pixels. If ``int``, then a square crop will
+        be made. A crop larger than the data raises ``ValueError`` when it is applied.
     crop_mode : str
         Crop mode. Can be ``'c'`` - center, ``'r'`` - random, or a corner: ``'lt'`` - left top, ``'rt'`` - right top,
-        ``'lb'`` - left bottom and ``'rb'`` - right bottom.
+        ``'lb'`` - left bottom and ``'rb'`` - right bottom. The centre crop starts at ``(w - crop_to[0]) // 2`` and
+        ``(h - crop_to[1]) // 2``, i.e. at the left and top padding of ``Pad``, so it undoes ``Pad``.
 
     See also
     --------
@@ -397,25 +432,9 @@ class Crop(BaseTransform):
     def __init__(self, crop_to=None, crop_mode="c"):
         super(Crop, self).__init__(p=1, data_indices=None)
 
-        crop_to = _to_ints(crop_to)
-        if crop_to is not None:
-            if not isinstance(crop_to, (int, tuple, list)):
-                raise TypeError(
-                    f"Crop: crop_to must be an int, a tuple, a list or None, got {crop_to!r} "
-                    f"of type {type(crop_to).__name__}"
-                )
-            if crop_mode not in ALLOWED_CROPS:
-                raise ValueError(f"Crop: crop_mode must be one of {sorted(ALLOWED_CROPS)}, got {crop_mode!r}")
-
-            if isinstance(crop_to, list):
-                crop_to = tuple(crop_to)
-
-            if isinstance(crop_to, tuple):
-                if not isinstance(crop_to[0], int) or not isinstance(crop_to[1], int):
-                    raise TypeError(f"Crop: crop_to must be an int or a pair of int, got {crop_to!r}")
-
-            if isinstance(crop_to, int):
-                crop_to = (crop_to, crop_to)
+        crop_to = _validate_size("Crop", "crop_to", crop_to)
+        if crop_to is not None and crop_mode not in ALLOWED_CROPS:
+            raise ValueError(f"Crop: crop_mode must be one of {sorted(ALLOWED_CROPS)}, got {crop_mode!r}")
 
         self.crop_to = crop_to
         self.crop_mode = crop_mode
@@ -432,8 +451,9 @@ class Crop(BaseTransform):
                 self.state_dict["x"] = int(random.random() * (w - self.crop_to[0] + 1))
                 self.state_dict["y"] = int(random.random() * (h - self.crop_to[1] + 1))
             elif self.crop_mode == "c":
-                self.state_dict["x"] = w // 2 - self.crop_to[0] // 2
-                self.state_dict["y"] = h // 2 - self.crop_to[1] // 2
+                # The same offset, which Pad uses for its left and top padding, so that Crop undoes Pad
+                self.state_dict["x"] = (w - self.crop_to[0]) // 2
+                self.state_dict["y"] = (h - self.crop_to[1]) // 2
             else:
                 # Corner crops: the first letter is the horizontal position, the second one is the vertical one
                 self.state_dict["x"] = 0 if self.crop_mode[0] == "l" else w - self.crop_to[0]
@@ -481,11 +501,14 @@ class RandomResizedCrop(BaseTransform, InterpolationPropertyHolder):
     Parameters
     ----------
     resize_to : tuple or int or None
-        Size of the crop ``(width_new, height_new)``. If ``int``, then a square crop will be made.
+        Size of the crop ``(width_new, height_new)``, each side at least 2 pixels. If ``int``, then a square crop will
+        be made.
     scale : tuple of float or None
         Range of size of the origin size cropped. If None, then default Imagenet values are used -- ``(0.08, 1.0)``.
     ratio : tuple of float or None
         Range of the aspect ratio. If None, then default Imagenet values are used -- ``(3 / 4., 4 / 3.)``.
+    interpolation : str or tuple or None
+        Interpolation type of the resize. See ``solt.constants.ALLOWED_INTERPOLATIONS``.
 
     """
 
@@ -495,27 +518,11 @@ class RandomResizedCrop(BaseTransform, InterpolationPropertyHolder):
     def __init__(self, resize_to, scale=None, ratio=None, interpolation="bilinear"):
         BaseTransform.__init__(self, p=1)
         InterpolationPropertyHolder.__init__(self, interpolation=interpolation)
-        self.scale = validate_numeric_range_parameter(scale, (0.08, 1.0), min_val=0, max_val=1)
-        self.ratio = validate_numeric_range_parameter(ratio, (0.75, 1.3333333333333333), min_val=0)
+        self.scale = validate_numeric_range_parameter(scale, (0.08, 1.0), min_val=0, max_val=1, name="scale")
+        self.ratio = validate_numeric_range_parameter(ratio, (0.75, 1.3333333333333333), min_val=0, name="ratio")
         if self.ratio[0] == 0:
             raise ValueError(f"RandomResizedCrop: ratio must be positive, got {ratio!r}")
-        resize_to = _to_ints(resize_to)
-        if resize_to is not None:
-            if not isinstance(resize_to, (int, tuple, list)):
-                raise TypeError(
-                    f"RandomResizedCrop: resize_to must be an int, a tuple, a list or None, got {resize_to!r} "
-                    f"of type {type(resize_to).__name__}"
-                )
-
-            if isinstance(resize_to, list):
-                resize_to = tuple(resize_to)
-
-            if isinstance(resize_to, tuple):
-                if not isinstance(resize_to[0], int) or not isinstance(resize_to[1], int):
-                    raise TypeError(f"RandomResizedCrop: resize_to must be an int or a pair of int, got {resize_to!r}")
-
-            if isinstance(resize_to, int):
-                resize_to = (resize_to, resize_to)
+        resize_to = _validate_size("RandomResizedCrop", "resize_to", resize_to)
 
         self.resize_to = resize_to
 

@@ -42,6 +42,10 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
     ``uint8``, and ``int64`` masks in ``int32``. The data, which OpenCV cannot warp with the interpolation (e.g.
     ``int8`` or ``int32`` ones with the bilinear one, or ``uint32``), raises ``TypeError``.
 
+    The recomputed frame must have at least 2 pixels per side and at most ``max_frame_pixels`` (64 megapixels)
+    pixels, and must be finite, otherwise ``ValueError`` is raised. For projections, the corners must not be beyond
+    the horizon, i.e. their homogeneous coordinate must be positive.
+
     It is recommended to follow the geometric transforms with ``Crop`` (and ``Pad``, if the frame can get smaller than
     the crop), so that all the outputs have the same size.
 
@@ -56,11 +60,6 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
         Padding Mode.
     p : float
         Probability of transform's execution.
-    ignore_state : bool
-        Whether to ignore the pre-calculated transformation or not. If False,
-        then it will lead to an incorrect behavior when the objects are of different sizes.
-        Should be used only when it is assumed that the image, mask and keypoints are of
-        the same size.
     affine : bool
         Whether the transform is affine, i.e. not projective.
     ignore_fast_mode : bool
@@ -69,12 +68,14 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
 
     """
 
+    max_frame_pixels = 64 * 10**6
+    """The largest area of the recomputed frame in pixels (64 megapixels), a sanity limit against runaway parameters."""
+
     def __init__(
         self,
         interpolation="bilinear",
         padding="z",
         p=0.5,
-        ignore_state=True,
         affine=True,
         ignore_fast_mode=False,
     ):
@@ -83,9 +84,7 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
         PaddingPropertyHolder.__init__(self, padding=padding)
 
         self.ignore_fast_mode = ignore_fast_mode
-        self.fast_mode = False
         self.affine = affine
-        self.ignore_state = ignore_state
         self.reset_state()
 
     def reset_state(self):
@@ -159,6 +158,13 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
     def recompute_coordinate_frame(transform_matrix, width, height):
         coord_frame = np.array([[0, 0, 1], [0, height, 1], [width, height, 1], [width, 0, 1]])
         new_frame = np.dot(transform_matrix, coord_frame.T).T
+        if not np.all(np.isfinite(new_frame)):
+            raise ValueError(f"the transformed frame is not finite, got {new_frame.tolist()}")
+        if np.any(new_frame[:, -1] <= 0):
+            raise ValueError(
+                "the corners of the frame are beyond the horizon of the projection (non-positive homogeneous "
+                f"coordinate), got {new_frame[:, -1].tolist()}"
+            )
         new_frame[:, 0] /= new_frame[:, -1]
         new_frame[:, 1] /= new_frame[:, -1]
         new_frame = new_frame[:, :-1]
@@ -174,6 +180,16 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
         new_frame[:, 1] -= new_frame[:, 1].min()
         w_new = int(np.round(new_frame[:, 0].max()))
         h_new = int(np.round(new_frame[:, 1].max()))
+
+        if w_new < 2 or h_new < 2:
+            raise ValueError(
+                f"the computed frame (width, height) = ({w_new}, {h_new}) must be at least 2 pixels per side"
+            )
+        if w_new * h_new > MatrixTransform.max_frame_pixels:
+            raise ValueError(
+                f"the computed frame (width, height) = ({w_new}, {h_new}) must not exceed "
+                f"{MatrixTransform.max_frame_pixels // 10**6} megapixels"
+            )
 
         return h_new, w_new
 
@@ -229,6 +245,12 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
 
         """
 
+    def _frame_message(self, reason, w, h, tm):
+        return (
+            f"{type(self).__name__}: {reason}; the input frame (width, height) = ({w}, {h}), "
+            f"the transform matrix is {tm.tolist()}"
+        )
+
     def correct_transform(self):
         """
         Computes the transform matrix and the size of the output from the sampled (and fused) transform matrix.
@@ -242,7 +264,10 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
         tm = self.state_dict["transform_matrix"]
         if not self.state_dict["fast_mode"]:
             # With keypoints, the frame is recomputed from the transformed corners of the image
-            tm_corr, w_new, h_new = MatrixTransform.correct_for_frame_change(tm, w, h)
+            try:
+                tm_corr, w_new, h_new = MatrixTransform.correct_for_frame_change(tm, w, h)
+            except ValueError as e:
+                raise ValueError(self._frame_message(e, w, h, tm)) from e
         else:
             h_new, w_new = (w, h) if self.state_dict["transposed"] else (h, w)
             # First, let's make sure that our transformation matrix is applied at the origin
@@ -253,6 +278,13 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
                 # E.g. for a rotation by 90 degrees, when the width and the height have different parity, the centred
                 # transform moves the pixels in between the pixels. Half a pixel shift avoids the interpolation.
                 tm_corr[:2, 2] = np.floor(tm_corr[:2, 2] + 1e-6)
+            if not np.all(np.isfinite(tm_corr)):
+                raise ValueError(self._frame_message("the transform matrix is not finite", w, h, tm))
+            corners = np.array([[0, 0, 1], [0, h, 1], [w, h, 1], [w, 0, 1]], dtype=float)
+            if np.any(corners @ tm_corr[2] <= 0):
+                raise ValueError(
+                    self._frame_message("the corners of the image are beyond the horizon of the projection", w, h, tm)
+                )
         self.state_dict["h_new"], self.state_dict["w_new"] = h_new, w_new
         self.state_dict["transform_matrix_corrected"] = tm_corr
 

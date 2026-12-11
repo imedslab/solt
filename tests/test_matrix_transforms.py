@@ -28,7 +28,6 @@ def test_shear_range_none():
     assert trf.range_y == (0, 0)
 
 
-@pytest.mark.parametrize("ignore_state", [True, False])
 @pytest.mark.parametrize(
     "transform_settings",
     [
@@ -45,7 +44,7 @@ def test_shear_range_none():
         {0: {"interpolation": "lanczos", "padding": "r"}},
     ],
 )
-def test_rotate_90_img_mask_keypoints_destructive(img_3x3, mask_3x3, transform_settings, ignore_state):
+def test_rotate_90_img_mask_keypoints_destructive(img_3x3, mask_3x3, transform_settings):
     # Setting up the data
 
     kpts_data = np.array([[0, 0], [0, 2], [2, 2], [2, 0]]).reshape((4, 2))
@@ -59,7 +58,7 @@ def test_rotate_90_img_mask_keypoints_destructive(img_3x3, mask_3x3, transform_s
         transform_settings=copy.deepcopy(transform_settings),
     )
     # Defining the 90 degrees transform (clockwise)
-    stream = slt.Rotate(angle_range=(90, 90), p=1, ignore_state=ignore_state)
+    stream = slt.Rotate(angle_range=(90, 90), p=1)
     if transform_settings is not None and transform_settings[0]["padding"] == "r":
         # Reflective padding cannot be used with keypoints
         with pytest.raises(ValueError, match="reflective padding"):
@@ -295,7 +294,6 @@ def test_scale_sampling_scale(same, scale_x, scale_y, expected, img_6x6_rgb):
         (2, (-2, 2)),
         (2.5, (-2.5, 2.5)),
         (0.5, (-0.5, 0.5)),
-        (-0.5, (-0.5, 0.5)),
     ],
 )
 def test_translate_range_from_number(translate, expected):
