@@ -19,9 +19,19 @@ from ..utils import (
 )
 
 
+def _max_intensity(dtype: np.dtype):
+    """The largest intensity of an image of the given dtype: floating point images are in the 0-1 range."""
+    if np.issubdtype(dtype, np.floating):
+        return 1.0
+    return DTYPES_MAX.get(dtype, 255)
+
+
 class Noise(BaseTransform):
     """
     Adds noise to an image. Other types of data than the image are ignored.
+
+    The noise covers the intensity range of the image: 0-255 for ``uint8``, 0-65535 for ``uint16``,
+    and 0-1 for floating point images.
 
     Parameters
     ----------
@@ -52,36 +62,32 @@ class Noise(BaseTransform):
     def sample_transform(self, data: DataContainer):
         super(Noise, self).sample_transform(data)
         gain = random.uniform(self.gain_range[0], self.gain_range[1])
-        h = None
-        w = None
-        c = None
-        obj = None
-        for obj, t, _ in data:
-            if t == "I":
-                h = obj.shape[0]
-                w = obj.shape[1]
-                c = obj.shape[2]
-                break
+        images = [(i, obj) for i, (obj, t, _) in enumerate(data) if t == "I"]
+        if not images:
+            raise ValueError("Data container must have an image")
 
-        if w is None or h is None or c is None:
-            raise ValueError("Image must have 3 channels")
+        # If none of the images is selected, the noise is not used, and any of them gives its shape
+        selected = [obj for i, obj in images if self.data_indices is None or i in self.data_indices]
+        obj = selected[0] if selected else images[0][1]
+        h, w = obj.shape[:2]
+        c = obj.shape[2] if obj.ndim == 3 else 1
 
         random_state = np.random.RandomState(random.randint(0, 2**32 - 1))
         noise_img = random_state.randn(h, w, c)
 
         noise_img -= noise_img.min()
         noise_img /= noise_img.max()
-        noise_img *= 255
-        noise_img = noise_img.astype(obj.dtype)
 
+        # The noise is in the 0-1 range, it is rescaled to the range of every image, which it is added to
         self.state_dict = {"noise": noise_img, "gain": gain}
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
+        noise_img = (self.state_dict["noise"] * _max_intensity(img.dtype)).astype(img.dtype)
         return cv2.addWeighted(
             img,
             (1 - self.state_dict["gain"]),
-            self.state_dict["noise"],
+            noise_img.reshape(img.shape),
             self.state_dict["gain"],
             0,
         )
@@ -172,7 +178,8 @@ class Blur(ImageTransform):
         Blur type. See allowed blurs in `solt.constants`
     k_size: int or tuple
         Kernel sizes of the blur. if int, then sampled from ``(k_size, k_size)``. If tuple,
-        then sampled from the whole tuple. All the values here must be odd.
+        then sampled from the whole tuple. All the values here must be odd,
+        and at least 3 for the motion blur.
     gaussian_sigma: int or float or tuple
         Gaussian sigma value. Used for both X and Y axes. If None, then gaussian_sigma=1.
     data_indices : tuple or None
@@ -209,7 +216,9 @@ class Blur(ImageTransform):
         if isinstance(gaussian_sigma, (int, float)):
             gaussian_sigma = (gaussian_sigma, gaussian_sigma)
 
-        self.blur = validate_parameter(blur_type, ALLOWED_BLURS, "g", basic_type=str, heritable=False)
+        self.blur_type = validate_parameter(blur_type, ALLOWED_BLURS, "g", basic_type=str, heritable=False)
+        if self.blur_type == "mo" and min(k_size) < 3:
+            raise ValueError("Kernel size cannot be less than 3 for motion blur")
         self.k_size = k_size
         self.gaussian_sigma = validate_numeric_range_parameter(gaussian_sigma, self._default_range, 0)
 
@@ -218,10 +227,7 @@ class Blur(ImageTransform):
         s = random.uniform(self.gaussian_sigma[0], self.gaussian_sigma[1])
         self.state_dict = {"k_size": k, "sigma": s}
 
-        if self.blur == "mo":
-            if self.k_size[0] <= 2:
-                raise ValueError("Lower bound for blur kernel size cannot be less than 2 for motion blur")
-
+        if self.blur_type == "mo":
             kernel = np.zeros((k, k), dtype=np.uint8)
             xs, xe = random.randint(0, k - 1), random.randint(0, k - 1)
 
@@ -235,16 +241,16 @@ class Blur(ImageTransform):
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
-        if self.blur == "g":
+        if self.blur_type == "g":
             return cv2.GaussianBlur(
                 img,
                 ksize=(self.state_dict["k_size"], self.state_dict["k_size"]),
                 sigmaX=self.state_dict["sigma"],
             )
-        if self.blur == "m":
+        if self.blur_type == "m":
             return cv2.medianBlur(img, ksize=self.state_dict["k_size"])
 
-        if self.blur == "mo":
+        if self.blur_type == "mo":
             return cv2.filter2D(img, -1, self.state_dict["motion_kernel"])
 
 
@@ -258,9 +264,11 @@ class KeypointsJitter(BaseTransform):
     p : float
         Probability of applying the transform
     dx_range: None or float or tuple of float
-        Jittering across X-axis. Valid range is ``(-1, 1)``
+        Jittering across X-axis, as a fraction of the image width. Valid range is ``(-1, 1)``.
+        If float, then ``dx_range = (-dx_range, dx_range)``. If None, then ``dx_range=(0, 0)``.
     dy_range: None or float or tuple of float
-        Jittering across Y-axis. Valid range is ``(-1, 1)``
+        Jittering across Y-axis, as a fraction of the image height. Valid range is ``(-1, 1)``.
+        If float, then ``dy_range = (-dy_range, dy_range)``. If None, then ``dy_range=(0, 0)``.
 
     """
 
@@ -269,6 +277,11 @@ class KeypointsJitter(BaseTransform):
 
     def __init__(self, p=0.5, dx_range=None, dy_range=None):
         super(KeypointsJitter, self).__init__(data_indices=None, p=p)
+        if isinstance(dx_range, float):
+            dx_range = (-dx_range, dx_range)
+
+        if isinstance(dy_range, float):
+            dy_range = (-dy_range, dy_range)
 
         self.dx_range = validate_numeric_range_parameter(dx_range, (0, 0), -1, 1)
         self.dy_range = validate_numeric_range_parameter(dy_range, (0, 0), -1, 1)
@@ -294,8 +307,8 @@ class KeypointsJitter(BaseTransform):
         for j in range(pts.data.shape[0]):
             dx = int(random.uniform(self.dx_range[0], self.dx_range[1]) * w)
             dy = int(random.uniform(self.dy_range[0], self.dy_range[1]) * h)
-            pts_data[j, 0] = min(pts_data[j, 0] + dx, w - 1)
-            pts_data[j, 1] = min(pts_data[j, 1] + dy, h - 1)
+            pts_data[j, 0] = max(min(pts_data[j, 0] + dx, w - 1), 0)
+            pts_data[j, 1] = max(min(pts_data[j, 1] + dy, h - 1), 0)
 
         return Keypoints(pts_data, h, w)
 
@@ -310,6 +323,9 @@ class KeypointsJitter(BaseTransform):
 class JPEGCompression(ImageTransform):
     """
     Performs random JPEG-based worsening of images.
+
+    JPEG has 8 bits, so ``uint16`` and floating point (0-1 range) images are compressed in 8 bits and rescaled
+    back to their dtype. The fourth channel of 4-channel images is not compressed and stays unchanged.
 
     Parameters
     ----------
@@ -346,6 +362,10 @@ class JPEGCompression(ImageTransform):
         if isinstance(quality_range, float):
             quality_range = (int(quality_range * 100), 100)
 
+        # Tuples are loaded back from JSON and YAML as lists
+        if isinstance(quality_range, list):
+            quality_range = tuple(quality_range)
+
         if isinstance(quality_range, tuple):
             if isinstance(quality_range[0], float) and isinstance(quality_range[1], float):
                 quality_range = (
@@ -368,5 +388,17 @@ class JPEGCompression(ImageTransform):
     def _apply_img(self, img: np.ndarray, settings: dict):
         if self.state_dict["quality"] == 100:
             return img
-        _, encoded_img = cv2.imencode(".jpg", img, (cv2.IMWRITE_JPEG_QUALITY, self.state_dict["quality"]))
-        return cv2.imdecode(encoded_img, cv2.IMREAD_UNCHANGED)
+        has_fourth_channel = img.ndim == 3 and img.shape[2] == 4
+        color = img[:, :, :3] if has_fourth_channel else img
+        scale = _max_intensity(img.dtype) / 255
+        if img.dtype != np.uint8:
+            color = np.clip(np.round(color / scale), 0, 255).astype(np.uint8)
+
+        _, encoded_img = cv2.imencode(".jpg", color, (cv2.IMWRITE_JPEG_QUALITY, self.state_dict["quality"]))
+        res = cv2.imdecode(encoded_img, cv2.IMREAD_UNCHANGED).reshape(color.shape)
+        if img.dtype != np.uint8:
+            res = (res * scale).astype(img.dtype)
+
+        if has_fourth_channel:
+            res = np.dstack((res, img[:, :, 3]))
+        return res
