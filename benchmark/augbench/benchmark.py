@@ -69,7 +69,7 @@ if __name__ == "__main__":
         pbar.close()
     pd.set_option("display.width", 1000)
     df = pd.DataFrame.from_dict(images_per_second)
-    df = df.applymap(lambda r: utils.format_results(r, args.show_std))
+    df = df.map(lambda r: utils.format_results(r, args.show_std))
     df = df[libraries]
     augmentations = [str(i) for i in benchmarks]
     df = df.reindex(augmentations)

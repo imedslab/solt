@@ -1,7 +1,7 @@
 import cv2
 import Augmentor as augmentor
 import albumentations as albu
-from albumentations.pytorch import ToTensor
+from albumentations.pytorch import ToTensorV2
 import solt
 import solt.transforms as slt
 from torchvision import transforms as tv_transforms
@@ -51,7 +51,8 @@ class HorizontalFlip(BenchmarkTest):
         self.albumentations_pipeline = albu.Compose(
             [
                 albu.HorizontalFlip(p=self.probablity),
-                ToTensor(normalize={"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]}),
+                albu.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+                ToTensorV2(),
             ]
         )
 
@@ -83,7 +84,8 @@ class VerticalFlip(BenchmarkTest):
         self.albumentations_pipeline = albu.Compose(
             [
                 albu.VerticalFlip(p=self.probablity),
-                ToTensor(normalize={"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]}),
+                albu.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+                ToTensorV2(),
             ]
         )
 
@@ -114,8 +116,9 @@ class RotateAny(BenchmarkTest):
 
         self.albumentations_pipeline = albu.Compose(
             [
-                albu.Rotate(limit=(0, 20), p=self.probablity, border_mode=cv2.BORDER_CONSTANT, value=0),
-                ToTensor(normalize={"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]}),
+                albu.Rotate(limit=(0, 20), p=self.probablity, border_mode=cv2.BORDER_CONSTANT, fill=0),
+                albu.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+                ToTensorV2(),
             ]
         )
 
@@ -152,7 +155,8 @@ class Crop(BenchmarkTest):
         self.albumentations_pipeline = albu.Compose(
             [
                 albu.RandomCrop(height=crop_size, width=crop_size),
-                ToTensor(normalize={"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]}),
+                albu.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+                ToTensorV2(),
             ]
         )
 
@@ -189,8 +193,9 @@ class Pad(BenchmarkTest):
 
         self.albumentations_pipeline = albu.Compose(
             [
-                albu.PadIfNeeded(min_height=pad, min_width=pad, border_mode=cv2.BORDER_CONSTANT, value=0),
-                ToTensor(normalize={"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]}),
+                albu.PadIfNeeded(min_height=pad, min_width=pad, border_mode=cv2.BORDER_CONSTANT, fill=0),
+                albu.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+                ToTensorV2(),
             ]
         )
 
@@ -220,9 +225,10 @@ class VHFlipRotateCrop(BenchmarkTest):
             [
                 albu.VerticalFlip(p=self.probablity),
                 albu.HorizontalFlip(p=self.probablity),
-                albu.Rotate(limit=(0, 20), p=self.probablity, border_mode=cv2.BORDER_CONSTANT, value=0),
+                albu.Rotate(limit=(0, 20), p=self.probablity, border_mode=cv2.BORDER_CONSTANT, fill=0),
                 albu.RandomCrop(height=224, width=224),
-                ToTensor(normalize={"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]}),
+                albu.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+                ToTensorV2(),
             ]
         )
 
@@ -261,7 +267,8 @@ class HFlipCrop(BenchmarkTest):
             [
                 albu.HorizontalFlip(p=self.probablity),
                 albu.RandomCrop(height=224, width=224),
-                ToTensor(normalize={"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]}),
+                albu.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+                ToTensorV2(),
             ]
         )
 

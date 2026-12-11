@@ -1,7 +1,9 @@
-albumentations==0.4.3
-augmentor==0.2.8
-pillow-simd==7.0.0.post3
+albumentations>=2.0
+augmentor>=0.2.12
+pandas>=2.1
+pillow
 pytablewriter
-solt==0.1.9
-torch==2.7.0
-torchvision===0.5.0
+solt>=0.2.2
+torch>=2.9.0
+torchvision>=0.24.0
+tqdm

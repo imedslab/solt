@@ -2,10 +2,11 @@ from PIL import Image
 import cv2
 import argparse
 import os
-import pkg_resources
 import sys
 import math
 import numpy as np
+
+from importlib import metadata
 
 from augbench.constants import DEFAULT_BENCHMARKING_LIBRARIES
 from pytablewriter import MarkdownTableWriter
@@ -63,6 +64,7 @@ def get_package_versions():
         "torchvision",
         "numpy",
         "opencv-python",
+        "opencv-python-headless",
         "scikit-image",
         "scipy",
         "pillow",
@@ -73,8 +75,8 @@ def get_package_versions():
     package_versions = {"Python": sys.version}
     for package in packages:
         try:
-            package_versions[package] = pkg_resources.get_distribution(package).version
-        except pkg_resources.DistributionNotFound:
+            package_versions[package] = metadata.version(package)
+        except metadata.PackageNotFoundError:
             pass
     return package_versions
 
@@ -92,7 +94,9 @@ class MarkdownGenerator:
     def __init__(self, df, package_versions):
         self._df = df
         self._package_versions = package_versions
-        self._libraries_description = {"torchvision": "(Pillow-SIMD backend)"}
+        self._libraries_description = {}
+        if "pillow-simd" in package_versions:
+            self._libraries_description["torchvision"] = "(Pillow-SIMD backend)"
 
     def _highlight_best_result(self, results):
         best_result = float("-inf")
@@ -127,10 +131,20 @@ class MarkdownGenerator:
         return value_matrix
 
     def _make_versions_text(self):
-        libraries = ["Python", "numpy", "pillow-simd", "opencv-python", "scikit-image", "scipy"]
+        libraries = [
+            "Python",
+            "numpy",
+            "pillow",
+            "pillow-simd",
+            "opencv-python",
+            "opencv-python-headless",
+            "scikit-image",
+            "scipy",
+        ]
         libraries_with_versions = [
             "{library} {version}".format(library=library, version=self._package_versions[library].replace("\n", ""))
             for library in libraries
+            if library in self._package_versions
         ]
         return "Python and library versions: {}.".format(", ".join(libraries_with_versions))
 

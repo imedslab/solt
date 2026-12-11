@@ -44,7 +44,8 @@ stream = solt.Stream([
     ], n=3)
 ])
 
-img_aug, mask_aug = stream({'image': img, 'mask': mask})
+result = stream({'image': img, 'mask': mask})
+img_aug, mask_aug = result['image'], result['mask']
 ```
 
 If you want to visualize the results, you need to modify the execution of the transforms:

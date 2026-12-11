@@ -32,7 +32,6 @@ dependencies = [
     "scipy>=1.17.0",
     "opencv-python-headless>=4.13.0.90",
     "torch>=2.9.0",
-    "torchvision>=0.24.0",
     "pyyaml>=6.0.3",
 ]
 
@@ -82,7 +81,6 @@ explicit = true
 
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
-torchvision = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
 
 [tool.setuptools.dynamic]
 version = { attr = "solt.__version__" }

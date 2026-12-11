@@ -6,6 +6,12 @@ on:
       - master
     paths:
       - 'doc/**'
+      # The API reference is generated from the docstrings, the tutorials are the notebooks
+      - 'solt/**'
+      - 'notebooks/**'
+      # The dependencies of the docs
+      - 'pyproject.toml'
+      - 'uv.lock'
 
 jobs:
   build-deploy-docs:
