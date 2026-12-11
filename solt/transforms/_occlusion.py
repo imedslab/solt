@@ -55,25 +55,30 @@ class CutOut(ImageTransform):
         if isinstance(cutout_size, (int, float)):
             cutout_size = (cutout_size, cutout_size)
         if not isinstance(cutout_size, tuple):
-            raise TypeError("Cutout size is of an incorrect type!")
+            raise TypeError(
+                f"CutOut: cutout_size must be an int, a float, or a pair of them"
+                f", got {type(cutout_size).__name__} {cutout_size!r}"
+            )
         if len(cutout_size) != 2:
-            raise ValueError("Cutout size must be (width, height)!")
+            raise ValueError(f"CutOut: cutout_size must be a pair (width, height), got {cutout_size!r}")
         cutout_size = tuple(CutOut._validate_size(size) for size in cutout_size)
         if CutOut._size_type(cutout_size[0]) is not CutOut._size_type(cutout_size[1]):
-            raise TypeError("CutOut sizes must be of the same type")
+            raise TypeError(f"CutOut: cutout_size width and height must be both int or both float, got {cutout_size!r}")
 
         if isinstance(n_cuts, list):
             n_cuts = tuple(n_cuts)
         n_cuts = CutOut._to_builtin(n_cuts)
         if isinstance(n_cuts, tuple):
             if len(n_cuts) != 2 or not all(isinstance(n, int) for n in n_cuts):
-                raise TypeError("Range of n_cuts must be a tuple of two int!")
+                raise TypeError(f"CutOut: n_cuts must be an int or a range of two ints, got {n_cuts!r}")
             if n_cuts[0] > n_cuts[1]:
-                raise ValueError("Range of n_cuts must be (min, max)!")
+                raise ValueError(f"CutOut: n_cuts must be a range (min, max) with min <= max, got {n_cuts!r}")
         elif not isinstance(n_cuts, int):
-            raise TypeError("Incorrect n_cuts type")
+            raise TypeError(
+                f"CutOut: n_cuts must be an int or a range of two ints, got {type(n_cuts).__name__} {n_cuts!r}"
+            )
         if min(n_cuts) < 0 if isinstance(n_cuts, tuple) else n_cuts < 0:
-            raise ValueError("Cannot make less than 0 cutouts")
+            raise ValueError(f"CutOut: n_cuts must be non-negative, got {n_cuts!r}")
 
         self.cutout_size = cutout_size
         self.n_cuts = n_cuts
@@ -94,13 +99,19 @@ class CutOut(ImageTransform):
         """Validates the width or the height of a cutout: a number or a range (min, max) of numbers."""
         if isinstance(size, tuple):
             if len(size) != 2:
-                raise ValueError("Range of a cutout size must be (min, max)!")
+                raise ValueError(f"CutOut: a range in cutout_size must be a pair (min, max), got {size!r}")
             if not all(isinstance(s, (int, float)) for s in size) or not isinstance(size[0], type(size[1])):
-                raise TypeError("Range of a cutout size must be two int or two float!")
+                raise TypeError(f"CutOut: a range in cutout_size must be two ints or two floats, got {size!r}")
             if size[0] < 0 or size[0] > size[1]:
-                raise ValueError("Range of a cutout size must be (min, max) of non-negative numbers!")
+                raise ValueError(
+                    f"CutOut: a range in cutout_size must be (min, max) of non-negative numbers with min <= max"
+                    f", got {size!r}"
+                )
         elif not isinstance(size, (int, float)):
-            raise TypeError("Cutout size must be int or float, or a range of them")
+            raise TypeError(
+                f"CutOut: cutout_size width and height must be an int, a float, or a range of them"
+                f", got {type(size).__name__} {size!r}"
+            )
         return size
 
     @staticmethod
@@ -123,7 +134,10 @@ class CutOut(ImageTransform):
         max_sizes = [s[1] if isinstance(s, tuple) else s for s in self.cutout_size]
         max_size_x, max_size_y = [int(s * dim) if isinstance(s, float) else s for s, dim in zip(max_sizes, (w, h))]
         if max_size_x > w or max_size_y > h:
-            raise ValueError("Cutout size is too large!")
+            raise ValueError(
+                f"CutOut: cutout_size must not exceed the image size (width, height) = {(w, h)}"
+                f", got {(max_size_x, max_size_y)} pixels from {self.cutout_size!r}"
+            )
 
         n_cuts = random.randint(*self.n_cuts) if isinstance(self.n_cuts, tuple) else self.n_cuts
         for key in ("x", "y", "cut_size_x", "cut_size_y"):
@@ -207,10 +221,10 @@ class GridMask(ImageTransform):
 
         self.d_range = validate_numeric_range_parameter(d_range, (1, np.inf), min_val=1)
         if not all(isinstance(d, numbers.Integral) for d in self.d_range):
-            raise TypeError("d_range must be a range of two int!")
+            raise TypeError(f"GridMask: d_range must be a range of two ints, got {d_range!r}")
 
         if not 0 <= ratio <= 1:
-            raise ValueError("Ratio must be between 0 and 1")
+            raise ValueError(f"GridMask: ratio must be in the range [0, 1], got {ratio!r}")
 
         self.ratio = float(ratio)
 
@@ -223,18 +237,20 @@ class GridMask(ImageTransform):
             rotate = int(rotate)
 
         if not isinstance(rotate, int) and not isinstance(rotate, tuple):
-            raise TypeError("Rotate must be an int or a tuple of int")
+            raise TypeError(
+                f"GridMask: rotate must be an int or a tuple of two ints, got {type(rotate).__name__} {rotate!r}"
+            )
 
         if isinstance(rotate, tuple):
             if len(rotate) != 2:
-                raise ValueError("Rotate must be a tuple of two ints")
+                raise ValueError(f"GridMask: rotate must be an int or a tuple of two ints, got {rotate!r}")
             if not isinstance(rotate[0], numbers.Integral) or not isinstance(rotate[1], numbers.Integral):
-                raise TypeError("Rotate must be an int or a tuple of int")
+                raise TypeError(f"GridMask: rotate must be an int or a tuple of two ints, got {rotate!r}")
             rotate = (int(rotate[0]), int(rotate[1]))
             if rotate[0] > rotate[1]:
-                raise ValueError("Rotate must be a range: rotate[0] <= rotate[1]")
+                raise ValueError(f"GridMask: rotate must be a range with rotate[0] <= rotate[1], got {rotate!r}")
         elif rotate < 0:
-            raise ValueError("Rotate must be non-negative, when it is an int")
+            raise ValueError(f"GridMask: rotate must be non-negative when it is an int, got {rotate!r}")
 
         if isinstance(rotate, int) and rotate:
             rotate = (-rotate, rotate)

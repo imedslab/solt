@@ -83,7 +83,7 @@ class GammaCorrection(ImageTransform):
 
         self.gamma_range = validate_numeric_range_parameter(gamma_range, self._default_range, 0)
         if self.gamma_range[0] == 0:
-            raise ValueError("Gamma must be positive!")
+            raise ValueError(f"GammaCorrection: gamma_range must be positive, got {self.gamma_range!r}")
 
     def sample_transform(self, data):
         gamma = random.uniform(self.gamma_range[0], self.gamma_range[1])
@@ -196,10 +196,10 @@ class HSV(ImageTransform):
         img = img.copy()
         dtype = img.dtype
         if img.shape[-1] != 3:
-            raise ValueError("Image has to have 3 channels!")
+            raise ValueError(f"HSV: the image must have 3 channels, got an image of shape {img.shape}")
 
         if dtype != np.uint8:
-            raise TypeError("Image type has to be uint8 in this version of SOLT!")
+            raise TypeError(f"HSV: the image must be of the type uint8, got {dtype.name}")
 
         img_hsv = cv2.cvtColor(img, cv2.COLOR_RGB2HSV)
         h, s, v = cv2.split(img_hsv.astype(np.int32))
@@ -255,7 +255,7 @@ class Brightness(ImageTransform):
     def parse_brightness(brightness_range, relative):
         """Validates the brightness range and whether it is relative to the mean intensity."""
         if not isinstance(relative, bool):
-            raise TypeError("Argument relative must be bool!")
+            raise TypeError(f"Brightness: relative must be bool, got {type(relative).__name__} {relative!r}")
         return validate_numeric_range_parameter(brightness_range, Brightness._default_range), relative
 
     @staticmethod
@@ -384,9 +384,9 @@ class IntensityRemap(ImageTransform):
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
         if img.dtype != np.uint8:
-            raise ValueError("IntensityRemap supports uint8 ndarrays only")
+            raise ValueError(f"IntensityRemap: the image must be of the type uint8, got {img.dtype.name}")
         if img.ndim == 3 and img.shape[-1] != 1:
-            raise ValueError("Only grayscale 2D images are supported")
+            raise ValueError(f"IntensityRemap: the image must be grayscale 2D, got an image of shape {img.shape}")
         return cv2.LUT(img, self.state_dict["LUT"])
 
 
@@ -426,7 +426,7 @@ class CvtColor(ImageTransform):
         super(CvtColor, self).__init__(p=p, data_indices=data_indices)
         self.mode = validate_parameter(mode, ALLOWED_COLOR_CONVERSIONS, "none", heritable=False)
         if not isinstance(keep_dim, bool):
-            raise TypeError("Incorrect type of keepdim")
+            raise TypeError(f"CvtColor: keep_dim must be bool, got {type(keep_dim).__name__} {keep_dim!r}")
         self.keep_dim = keep_dim
 
     @img_shape_checker
@@ -435,14 +435,18 @@ class CvtColor(ImageTransform):
             return img
         elif self.mode == "gs2rgb":
             if len(img.shape) != 3:
-                raise ValueError("Grayscale images must also have 3 channels")
+                raise ValueError(
+                    f"CvtColor: gs2rgb requires an image with a channel axis, got an image of shape {img.shape}"
+                )
             if img.shape[-1] == 1:
                 return np.dstack((img, img, img))
             elif img.shape[-1] == 3:
                 return img
         elif self.mode == "rgb2gs":
             if len(img.shape) != 3:
-                raise ValueError("RGB images must have 3 channels")
+                raise ValueError(
+                    f"CvtColor: rgb2gs requires an image with 1 or 3 channels, got an image of shape {img.shape}"
+                )
             if img.shape[-1] == 1:
                 return img
             elif img.shape[-1] == 3:
@@ -455,4 +459,4 @@ class CvtColor(ImageTransform):
                 if not self.keep_dim:
                     return res
                 return np.dstack((res, res, res))
-        raise ValueError(f"CvtColor supports images with 1 or 3 channels, got {img.shape[-1]} channels")
+        raise ValueError(f"CvtColor: the image must have 1 or 3 channels, got an image of shape {img.shape}")

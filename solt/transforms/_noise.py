@@ -78,7 +78,7 @@ class Noise(BaseTransform):
         gain = random.uniform(self.gain_range[0], self.gain_range[1])
         images = [(i, obj) for i, (obj, t, _) in enumerate(data) if t == "I"]
         if not images:
-            raise ValueError("Data container must have an image")
+            raise ValueError(f"Noise: data container must have an image, got item types {[t for _, t, _ in data]}")
 
         # If none of the images is selected, the noise is not used, and any of them gives its shape
         selected = [obj for i, obj in images if self.data_indices is None or i in self.data_indices]
@@ -222,7 +222,9 @@ class Blur(ImageTransform):
     def __init__(self, p=0.5, blur_type="g", k_size=3, gaussian_sigma=None, data_indices=None):
         super(Blur, self).__init__(p=p, data_indices=data_indices)
         if not isinstance(k_size, (numbers.Integral, tuple, list)):
-            raise TypeError("Incorrect kernel size")
+            raise TypeError(
+                f"Blur: k_size must be an int, a tuple or a list of ints, got {type(k_size).__name__} {k_size!r}"
+            )
 
         if isinstance(k_size, list):
             k_size = tuple(k_size)
@@ -232,7 +234,7 @@ class Blur(ImageTransform):
 
         for k in k_size:
             if not isinstance(k, numbers.Integral) or k % 2 == 0 or k < 1:
-                raise ValueError("Kernel size must be an odd integer")
+                raise ValueError(f"Blur: k_size must be a positive odd int or a pair of them, got {k_size!r}")
         k_size = tuple(int(k) for k in k_size)
 
         if isinstance(gaussian_sigma, numbers.Real):
@@ -240,7 +242,7 @@ class Blur(ImageTransform):
 
         self.blur_type = validate_parameter(blur_type, ALLOWED_BLURS, "g", basic_type=str, heritable=False)
         if self.blur_type == "mo" and min(k_size) < 3:
-            raise ValueError("Kernel size cannot be less than 3 for motion blur")
+            raise ValueError(f"Blur: k_size must be at least 3 for the motion blur, got {k_size!r}")
         self.k_size = k_size
         self.gaussian_sigma = validate_numeric_range_parameter(gaussian_sigma, self._default_range, 0)
 
@@ -401,6 +403,8 @@ class JPEGCompression(ImageTransform):
         if quality_range is None:
             quality_range = (100, 100)
 
+        original = quality_range
+        accepted = "an int, a float, or a pair of ints or of floats"
         if isinstance(quality_range, numbers.Integral):
             quality_range = (int(quality_range), 100)
 
@@ -417,9 +421,11 @@ class JPEGCompression(ImageTransform):
             elif all(isinstance(q, numbers.Integral) for q in quality_range):
                 quality_range = tuple(int(q) for q in quality_range)
             else:
-                raise TypeError("Wrong type of quality range!")
+                raise TypeError(f"JPEGCompression: quality_range must be {accepted}, got {original!r}")
         else:
-            raise TypeError("Wrong type of quality range!")
+            raise TypeError(
+                f"JPEGCompression: quality_range must be {accepted}, got {type(original).__name__} {original!r}"
+            )
 
         self.quality_range = validate_numeric_range_parameter(quality_range, (100, 100), 0, 100)
 
