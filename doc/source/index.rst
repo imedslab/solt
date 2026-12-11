@@ -18,7 +18,7 @@ Features
 * Support of any Computer Vision task.
 * Easy extendability, interfacing with other libraries.
 * High parametrization.
-* Nearly 100% code coverage.
+* 100% code coverage.
 
 How to install
 --------------

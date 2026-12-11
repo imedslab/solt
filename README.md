@@ -88,6 +88,32 @@ leaves the image is cut off.
 Reflective padding (`padding='r'`) mirrors the objects of an image, and the mirrored copies would have no
 annotations. Hence, SOLT raises an error, if it is used together with keypoints or bounding boxes.
 
+## Reproducibility and multiprocessing
+
+SOLT samples the random parameters of the transforms with Python's `random` module. With a PyTorch `DataLoader`:
+
+* `num_workers=0`: `random.seed(...)` is enough to make the augmentations reproducible.
+* `num_workers>0`: every worker process reseeds Python's `random` from the RNG of torch, so `random.seed(...)` alone
+  is not enough. Call `torch.manual_seed(...)` as well:
+
+```
+import random
+import torch
+
+random.seed(42)
+torch.manual_seed(42)
+```
+
+**macOS and `fork`.** OpenCV 5 child processes, which are created by `fork`, crash (segfault) if the parent process has
+already called any OpenCV function, e.g. a sanity check of a pipeline with `num_workers=0` before a `DataLoader` with
+`multiprocessing_context="fork"`. Use the default `spawn` context on macOS, i.e. do not set
+`multiprocessing_context="fork"`, and keep the dataset and the pipeline picklable. Note that with `spawn` the code
+that creates the `DataLoader` must be guarded by `if __name__ == "__main__":`.
+
+**Threads.** Transforms keep the random parameters of the current call on the object, so a transform, or a `Stream`,
+must not be called from several threads at the same time. Use one pipeline per thread (e.g. a `copy.deepcopy` of it).
+The worker processes of the `DataLoader` are fine, since every process has its own copy of the pipeline.
+
 ## Installation
 The most recent version is available in pip:
 ```
@@ -100,9 +126,13 @@ pip install git+https://github.com/imedslab/solt
 
 ## Benchmark
 
+**The numbers below are old: they were measured with solt 0.1.9, albumentations 0.4.3, torchvision 0.5.0, Augmentor
+0.2.8 and Python 3.7. They have not been re-measured with the current versions of the libraries, and the benchmark code
+has changed since (it now makes all the libraries do the same work), so do not compare them with a new run.**
+
 We propose a fair benchmark based on the refactored version of the one proposed by albumentations 
 team. Still, here, we also convert the results into a PyTorch tensor and do the ImageNet normalization. The
-following numbers support a realistic and honest comparison between 
+following numbers (measured with solt 0.1.9) show the comparison between 
 the libraries (number of images per second, the higher - the better):
 
 |                |albumentations<br><small>0.4.3</small>|torchvision (Pillow-SIMD backend)<br><small>0.5.0</small>|augmentor<br><small>0.2.8</small>|solt<br><small>0.1.9</small>|
@@ -118,9 +148,9 @@ the libraries (number of images per second, the higher - the better):
 |VHFlipRotateCrop|                 1574                 |                          1334                           |               616               |          **1889**          |
 |HFlipCrop       |                 2391                 |                          1943                           |              1917               |          **3572**          |
 
-Python and library versions: Python 3.7.0 (default, Oct  9 2018, 10:31:47) [GCC 7.3.0], numpy 1.18.1, pillow-simd 7.0.0.post3, opencv-python 4.2.0.32, scikit-image 0.16.2, scipy 1.4.1.
+Python and library versions of these measurements: Python 3.7.0 (default, Oct  9 2018, 10:31:47) [GCC 7.3.0], numpy 1.18.1, pillow-simd 7.0.0.post3, opencv-python 4.2.0.32, scikit-image 0.16.2, scipy 1.4.1.
 
-The code was run on AMD Threadripper 1900. Please find the details about the benchmark [here](BENCHMARK.md).
+The code was run on AMD Threadripper 1900. Please find the details about the benchmark and how to run it with the current versions [here](BENCHMARK.md).
 
 ## How to contribute
 Follow the guidelines described [here](CONTRIBUTING.md). 
@@ -147,6 +177,9 @@ All the papers that use SOLT are listed [here](PAPERS.md).
   url          = {https://doi.org/10.5281/zenodo.3702819}
 }
 ```
+
+The BibTeX entry above refers to the archived release v0.1.9 on Zenodo (DOI above); the current version of the library is
+in `solt.__version__`.
 
 ## License
 

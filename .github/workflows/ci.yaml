@@ -8,7 +8,7 @@ on:
 
 jobs:
   test-all:
-    name: Test Master Branch
+    name: Test and Lint (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
       matrix:

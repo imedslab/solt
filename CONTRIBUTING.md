@@ -70,9 +70,10 @@ uv run pre-commit
 If everything is alright, this will be the expected output:
 ```
 black....................................................................Passed
-flake8...................................................................Passed
+check yaml...............................................................Passed
 check for case conflicts.................................................Passed
 check for broken symlinks............................(no files to check)Skipped
 fix end of files.........................................................Passed
 fix requirements.txt.................................(no files to check)Skipped
+flake8...................................................................Passed
 ```

@@ -12,11 +12,9 @@
 # add these directories to sys.path here. If the directory is relative to the
 # documentation root, use os.path.abspath to make it absolute, like shown here.
 #
-import os
-import sys
-
-sys.path.insert(0, os.path.abspath("../../solt/"))
-sys.path.insert(0, os.path.abspath("../../notebooks/"))
+# The documentation imports the installed package (``uv sync --group docs`` installs it in the editable mode), hence
+# the sources do not need to be added to sys.path.
+import solt
 
 # -- Project information -----------------------------------------------------
 
@@ -25,10 +23,10 @@ project = "solt"
 copyright = "2018-2026, Aleksei Tiulpin & SOLT contributors"
 author = "Aleksei Tiulpin"
 
-# The short X.Y version
-version = "v0.2"
 # The full version, including alpha/beta/rc tags
-release = "v0.2.2"
+release = f"v{solt.__version__}"
+# The short X.Y version
+version = "v" + ".".join(solt.__version__.split(".")[:2])
 
 
 # -- General configuration ---------------------------------------------------
