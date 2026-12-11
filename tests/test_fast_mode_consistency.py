@@ -79,6 +79,18 @@ def test_keypoints_enlarge_the_frame_and_stay_inside_of_it(angle, shape):
     assert (pts.data <= [pts.width - 0.5, pts.height - 0.5]).all()
 
 
+@pytest.mark.parametrize("size", [10, 11])
+@pytest.mark.parametrize("tx, ty", [(2, 0), (-2, 0), (2, 3), (1, -1)])
+def test_translation_with_keypoints_keeps_the_frame_and_moves_exactly(size, tx, ty):
+    img = _image(size, size)
+    pts = np.array([[1, 1], [size - 2, size - 2]], dtype=float)
+    trf = slt.Translate(range_x=(tx, tx), range_y=(ty, ty), p=1, interpolation="nearest")
+    res = slc.Stream([trf])({"image": img, "keypoints": slc.Keypoints(pts, size, size)}, return_torch=False)
+
+    np.testing.assert_array_equal(res.data[0], _augment(trf, img))
+    np.testing.assert_allclose(res.data[1].data, pts + [tx, ty])
+
+
 # --- Reflective padding -------------------------------------------------------------------------------------------
 # It mirrors the objects of the image, and the mirrored ones would have no keypoints and no boxes
 

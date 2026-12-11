@@ -22,8 +22,10 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
     * Without keypoints (fast mode), the output has the size of the input, and the content, which leaves the frame, is
       cut off. Bounding boxes are clipped to it.
     * With keypoints, or with ``ignore_fast_mode=True``, the frame is recomputed from the transformed corners of the
-      image, e.g. a rotated image gets a larger frame, so that its keypoints stay inside. ``Translate`` is an
-      exception: it can still move keypoints out of the frame.
+      image, e.g. a rotated image gets a larger frame, so that its keypoints stay inside.
+
+    ``Translate`` keeps the size of the input in both cases: it moves the content and the keypoints together, and
+    what leaves the frame is cut off.
 
     It is recommended to follow the geometric transforms with ``Crop`` (and ``Pad``, if the frame can get smaller than
     the crop), so that all the outputs have the same size.
