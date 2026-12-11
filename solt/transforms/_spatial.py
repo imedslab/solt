@@ -1,7 +1,9 @@
 """Transforms, which change the size or the layout of the data: flipping, padding, cropping and resizing."""
 
+import numbers
 import random
 import math
+from functools import wraps
 
 import cv2
 import numpy as np
@@ -22,8 +24,56 @@ from ..utils import (
     distance_map_border,
     distance_map_handler,
     img_shape_checker,
+    mask_handler,
     validate_numeric_range_parameter,
 )
+
+
+def _to_int(value):
+    """Converts an integer number of NumPy (e.g. ``numpy.int64``) into a built-in ``int``. Other values stay as is."""
+    return int(value) if isinstance(value, numbers.Integral) else value
+
+
+def _signed(pts_data):
+    """Returns the coordinates in the type, which can store negative values, so that unsigned ones do not wrap around.
+
+    The result is always a copy, so the coordinates of the caller stay unchanged.
+    """
+    if pts_data.dtype.kind == "u":
+        return pts_data.astype(np.result_type(pts_data.dtype, np.int64))
+    return pts_data.copy()
+
+
+def _to_ints(value):
+    """Converts the integer numbers of NumPy in an integer or in a tuple / list of them into built-in ``int``."""
+    if isinstance(value, (tuple, list)):
+        return type(value)(_to_int(v) for v in value)
+    return _to_int(value)
+
+
+# OpenCV can process only these types of images. Besides, ``float16`` ones are processed as ``float32``.
+_CV_IMAGE_DTYPES = tuple(
+    np.dtype(t) for t in (np.uint8, np.int8, np.uint16, np.int16, np.int32, np.float32, np.float64)
+)
+
+
+def cv_image_handler(method):
+    """Decorator for the ``_apply_img`` methods of transforms, which process images with OpenCV.
+
+    ``float16`` images are processed in ``float32`` and the result has the type of the input. Images of the types,
+    which OpenCV cannot process, e.g. ``int64``, ``uint32`` or ``bool``, are rejected with ``TypeError``.
+    """
+
+    @wraps(method)
+    def wrapper(self, img, settings):
+        dtype = img.dtype
+        if dtype == np.float16:
+            img = img.astype(np.float32)
+        elif dtype not in _CV_IMAGE_DTYPES:
+            raise TypeError(f"The type {dtype.name} of the image is not supported by {type(self).__name__}!")
+        return method(self, img, settings).astype(dtype, copy=False)
+
+    return wrapper
 
 
 class Flip(BaseTransform):
@@ -51,29 +101,30 @@ class Flip(BaseTransform):
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
+        if self.axis == 1 and img.ndim == 3 and img.shape[2] in (2, 3, 4) and img.dtype == np.uint8:
+            return cv2.flip(img, 1)
+        return self._flip(img)
+
+    def _flip(self, arr: np.ndarray):
+        # NumPy keeps the shape and the type of any array (bool, int64, float16, many channels), unlike OpenCV
         if self.axis == 0:
-            return np.ascontiguousarray(img[::-1, ...])
+            return np.ascontiguousarray(arr[::-1, ...])
         elif self.axis == 1:
-            if img.ndim == 3 and img.shape[2] > 1 and img.dtype == np.uint8:
-                return cv2.flip(img, 1)
-            return np.ascontiguousarray(img[:, ::-1, ...])
-        else:
-            return np.ascontiguousarray(img[::-1, ::-1, ...])
+            return np.ascontiguousarray(arr[:, ::-1, ...])
+        return np.ascontiguousarray(arr[::-1, ::-1, ...])
 
     def _apply_mask(self, mask: np.ndarray, settings: dict):
-        mask_new = cv2.flip(mask, self.axis)
-        return mask_new
+        return self._flip(mask)
 
-    @distance_map_handler
     def _apply_distance_map(self, dmap: np.ndarray, settings: dict):
-        return cv2.flip(dmap, self.axis)
+        return self._flip(dmap)
 
     def _apply_labels(self, labels, settings: dict):
         return labels
 
     def _apply_pts(self, pts: Keypoints, settings: dict):
         # We should guarantee that we do not change the original data.
-        pts_data = pts.data.copy()
+        pts_data = _signed(pts.data)
         if self.axis == 0:
             pts_data[:, 1] = pts.height - 1 - pts_data[:, 1]
         elif self.axis == 1:
@@ -116,6 +167,7 @@ class Pad(BaseTransform, PaddingPropertyHolder):
         BaseTransform.__init__(self, p=1)
         PaddingPropertyHolder.__init__(self, padding)
 
+        pad_to = _to_ints(pad_to)
         if not isinstance(pad_to, (tuple, list, int)) and (pad_to is not None):
             raise TypeError("The argument pad_to has to be tuple, list or None!")
         if isinstance(pad_to, int):
@@ -170,9 +222,21 @@ class Pad(BaseTransform, PaddingPropertyHolder):
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
+        if self.pad_to is None:
+            return self._apply_img_or_mask(img, settings)
+        return self._process_img(img, settings)
+
+    @cv_image_handler
+    def _process_img(self, img: np.ndarray, settings: dict):
         return self._apply_img_or_mask(img, settings)
 
     def _apply_mask(self, mask: np.ndarray, settings: dict):
+        if self.pad_to is None:
+            return self._apply_img_or_mask(mask, settings)
+        return self._process_mask(mask, settings)
+
+    @mask_handler
+    def _process_mask(self, mask: np.ndarray, settings: dict):
         return self._apply_img_or_mask(mask, settings)
 
     @distance_map_handler
@@ -187,7 +251,7 @@ class Pad(BaseTransform, PaddingPropertyHolder):
             return pts
         if self.padding[0] != "z":
             raise ValueError("Padding must be 'z'")
-        pts_data = pts.data.copy()
+        pts_data = _signed(pts.data)
 
         pad_h_top, pad_h_bottom = self.state_dict["pad_h"]
         pad_w_left, pad_w_right = self.state_dict["pad_w"]
@@ -231,6 +295,7 @@ class Resize(BaseTransform, InterpolationPropertyHolder):
     def __init__(self, resize_to=None, interpolation="bilinear", keep_ar=False, height_first=True):
         BaseTransform.__init__(self, p=1)
         InterpolationPropertyHolder.__init__(self, interpolation=interpolation)
+        resize_to = _to_ints(resize_to)
         if resize_to is not None:
             if not isinstance(resize_to, (tuple, list, int)) and (resize_to is not None):
                 raise TypeError("The argument resize_to has an incorrect type!")
@@ -245,10 +310,11 @@ class Resize(BaseTransform, InterpolationPropertyHolder):
         if isinstance(resize_to, int):
             if h != w and self.keep_ar:
                 # resize_to is (width, height)
+                # Every side has at least one pixel, even if the image is very elongated
                 if self.height_first:
-                    resize_to = (int(self.resize_to * w / h), self.resize_to)
+                    resize_to = (max(1, int(self.resize_to * w / h)), self.resize_to)
                 else:
-                    resize_to = (self.resize_to, int(self.resize_to * h / w))
+                    resize_to = (self.resize_to, max(1, int(self.resize_to * h / w)))
             else:
                 resize_to = (resize_to, resize_to)
 
@@ -267,9 +333,21 @@ class Resize(BaseTransform, InterpolationPropertyHolder):
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
+        if self.resize_to is None:
+            return self._apply_img_or_mask(img, settings)
+        return self._process_img(img, settings)
+
+    @cv_image_handler
+    def _process_img(self, img: np.ndarray, settings: dict):
         return self._apply_img_or_mask(img, settings)
 
     def _apply_mask(self, mask: np.ndarray, settings: dict):
+        if self.resize_to is None:
+            return self._apply_img_or_mask(mask, settings)
+        return self._process_mask(mask, settings)
+
+    @mask_handler
+    def _process_mask(self, mask: np.ndarray, settings: dict):
         return self._apply_img_or_mask(mask, settings)
 
     @distance_map_handler
@@ -337,6 +415,7 @@ class Crop(BaseTransform):
     def __init__(self, crop_to=None, crop_mode="c"):
         super(Crop, self).__init__(p=1, data_indices=None)
 
+        crop_to = _to_ints(crop_to)
         if crop_to is not None:
             if not isinstance(crop_to, (int, tuple, list)):
                 raise TypeError("Argument crop_to has an incorrect type!")
@@ -397,7 +476,7 @@ class Crop(BaseTransform):
     def _apply_pts(self, pts: Keypoints, settings: dict):
         if self.crop_to is None:
             return pts
-        pts_data = pts.data.copy()
+        pts_data = _signed(pts.data)
         x, y = self.state_dict["x"], self.state_dict["y"]
 
         pts_data[:, 0] -= x
@@ -433,6 +512,7 @@ class RandomResizedCrop(BaseTransform, InterpolationPropertyHolder):
         self.ratio = validate_numeric_range_parameter(ratio, (0.75, 1.3333333333333333), min_val=0)
         if self.ratio[0] == 0:
             raise ValueError("Aspect ratio must be positive!")
+        resize_to = _to_ints(resize_to)
         if resize_to is not None:
             if not isinstance(resize_to, (int, tuple, list)):
                 raise TypeError("Argument crop_to has an incorrect type!")
@@ -509,9 +589,21 @@ class RandomResizedCrop(BaseTransform, InterpolationPropertyHolder):
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
+        if self.resize_to is None:
+            return self._apply_img_or_mask(img, settings)
+        return self._process_img(img, settings)
+
+    @cv_image_handler
+    def _process_img(self, img: np.ndarray, settings: dict):
         return self._apply_img_or_mask(img, settings)
 
     def _apply_mask(self, mask: np.ndarray, settings: dict):
+        if self.resize_to is None:
+            return self._apply_img_or_mask(mask, settings)
+        return self._process_mask(mask, settings)
+
+    @mask_handler
+    def _process_mask(self, mask: np.ndarray, settings: dict):
         return self._apply_img_or_mask(mask, settings)
 
     @distance_map_handler
