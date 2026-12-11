@@ -56,8 +56,8 @@ img_aug, mask_aug = stream({'image': img, 'mask': mask}, return_torch=False).dat
 
 ## Image dtypes
 
-Images must be `numpy.ndarray` objects of the dtype `uint8`, `uint16`, `int16`, `float16`, `float32` or `float64`.
-Other dtypes (e.g. `bool`, `int32`, `int64`) raise a `TypeError`. Masks, distance maps, keypoints and labels are not affected.
+Images must be `numpy.ndarray` objects of the dtype `uint8` or `uint16`.
+Other dtypes (e.g. `bool`, `int16`, `float32`) raise a `TypeError`. Masks, distance maps, keypoints and labels are not affected.
 
 ## Image size, keypoints and padding
 

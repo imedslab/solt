@@ -49,12 +49,6 @@ def test_std_without_mean_is_used():
     torch.testing.assert_close(res["image"], torch.ones(3, 16, 16) - IMAGENET_MEAN)
 
 
-@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
-def test_float_image_is_not_divided_by_255(dtype):
-    res = slc.Stream([])({"image": _rgb(0.5, dtype)}, normalize=False)
-    torch.testing.assert_close(res["image"].float(), torch.full((3, 16, 16), 0.5))
-
-
 # --- 2D grayscale images ------------------------------------------------------------------------------------------
 
 TRANSFORMS_OF_GRAYSCALE_IMAGES = {

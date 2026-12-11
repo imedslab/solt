@@ -81,8 +81,6 @@ def _image(name="", dtype=np.uint8, channels=None):
         channels = 1 if name == "intensity_remap" else 3
     shape = (SIZE, SIZE) if channels == 0 else (SIZE, SIZE, channels)
     values = np.random.RandomState(0).randint(1, 200, size=shape)
-    if np.issubdtype(dtype, np.floating):
-        return (values / 255.0).astype(dtype)
     return values.astype(dtype)
 
 
@@ -133,8 +131,8 @@ def test_image_with_negative_strides_is_converted_to_torch_as_its_contiguous_cop
 @pytest.mark.parametrize("view", list(VIEWS))
 @pytest.mark.parametrize(
     "dtype, channels",
-    [(np.uint8, 0), (np.uint8, 3), (np.uint16, 3), (np.float32, 3), (np.float64, 3)],
-    ids=["uint8_hw", "uint8", "uint16", "float32", "float64"],
+    [(np.uint8, 0), (np.uint8, 3), (np.uint16, 3)],
+    ids=["uint8_hw", "uint8", "uint16"],
 )
 def test_array_with_negative_strides_goes_through_an_empty_stream(dtype, channels, view):
     img = VIEWS[view](_image(dtype=dtype, channels=channels))
@@ -187,8 +185,8 @@ def test_read_only_arrays_are_processed_and_stay_unchanged(name, return_torch):
 
 @pytest.mark.parametrize(
     "dtype, channels",
-    [(np.uint8, 0), (np.uint16, 3), (np.float32, 3)],
-    ids=["uint8_hw", "uint16", "float32"],
+    [(np.uint8, 0), (np.uint16, 3)],
+    ids=["uint8_hw", "uint16"],
 )
 @pytest.mark.parametrize("name", ["cutout", "gridmask", "gridmask_rotated"])
 def test_occlusion_of_read_only_images_of_other_types(name, dtype, channels):
@@ -216,8 +214,8 @@ def test_cutout_after_crop_of_a_read_only_image():
 
 @pytest.mark.parametrize(
     "dtype",
-    [np.uint8, np.float32],
-    ids=["uint8", "float32"],
+    [np.uint8, np.uint16],
+    ids=["uint8", "uint16"],
 )
 @pytest.mark.parametrize(
     "make",
@@ -250,31 +248,7 @@ def test_occlusion_of_a_writeable_image_is_done_in_place(name, channels, view):
     np.testing.assert_array_equal(res.reshape(img.shape), img)
 
 
-# --- Floating point images ----------------------------------------------------------------------------------------
-
-FLOAT_DTYPES = [np.float16, np.float32, np.float64]
-
-
-@pytest.mark.parametrize("channels", [0, 1, 3])
-@pytest.mark.parametrize("dtype", FLOAT_DTYPES)
-def test_salt_and_pepper_of_a_float_image_uses_the_0_1_range(dtype, channels):
-    shape = (SIZE, SIZE) if channels == 0 else (SIZE, SIZE, channels)
-    img = np.full(shape, 0.5, dtype=dtype)
-    trf = slt.SaltAndPepper(p=1, gain_range=(0.5, 0.5), salt_p=(0.5, 0.5))
-
-    # The positions of salt and pepper do not depend on the type of the image
-    random.seed(3)
-    reference = trf({"image": np.full(shape, 128, np.uint8)}).data[0]
-    random.seed(3)
-    res = trf({"image": img}).data[0]
-
-    expected = np.full(reference.shape, 0.5, dtype=dtype)
-    expected[reference == 255] = 1
-    expected[reference == 0] = 0
-    assert (reference == 255).any() and (reference == 0).any()
-    assert res.dtype == dtype
-    np.testing.assert_array_equal(res, expected)
-    np.testing.assert_array_equal(img, np.full(shape, 0.5, dtype=dtype))
+# --- 16-bit images ------------------------------------------------------------
 
 
 def test_salt_and_pepper_of_a_uint16_image_uses_the_whole_range():
@@ -284,22 +258,6 @@ def test_salt_and_pepper_of_a_uint16_image_uses_the_whole_range():
 
     assert res.dtype == np.uint16
     assert set(np.unique(res)) == {0, 1000, 65535}
-
-
-@pytest.mark.parametrize("channels", [0, 1, 3])
-@pytest.mark.parametrize("dtype", FLOAT_DTYPES)
-@pytest.mark.parametrize("name", list(WARPS) + ["rotate_90"])
-def test_matrix_transform_of_a_float_image_keeps_its_dtype(name, dtype, channels):
-    img = _image(dtype=dtype, channels=channels)
-
-    res = _apply(name, {"image": img}).data[0]
-    expected = _apply(name, {"image": img.astype(np.float32)}).data[0]
-
-    assert res.dtype == dtype
-    assert res.shape == expected.shape
-    # OpenCV interpolates float32 and float64 with different precision, and bicubic ones differently at the borders
-    if (name, dtype) != ("rotate_bicubic", np.float64):
-        np.testing.assert_allclose(res.astype(np.float32), expected, rtol=0, atol=3e-2)
 
 
 # --- Boolean masks ------------------------------------------------------------------------------------------------
@@ -329,7 +287,8 @@ def test_bool_mask_is_converted_to_torch_after_a_rotation():
 # --- Unsupported types --------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("dtype", [bool, np.int8, np.int16, np.int32, np.int64, np.uint32, np.uint64])
+@pytest.mark.parametrize("dtype", [bool, np.int8, np.int16, np.int32, np.int64, np.uint32, np.uint64, np.float16, np.float32, np.float64]
+)
 def test_salt_and_pepper_rejects_images_of_unsupported_types(dtype):
     img = np.zeros((SIZE, SIZE, 1), dtype)
 
@@ -356,7 +315,7 @@ def test_uint32_mask_values_are_exact_in_other_transforms(name):
     np.testing.assert_array_equal(res, labels[expected])
 
 
-@pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.float32])
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint16])
 @pytest.mark.parametrize("channels", [2, 5, 7])
 def test_jpeg_compression_rejects_unsupported_numbers_of_channels(channels, dtype):
     with pytest.raises(ValueError, match="channels"):

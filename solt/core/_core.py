@@ -29,8 +29,8 @@ class Stream(Serializable):
 
         trf = solt.Stream([slt.Resize(resize_to=(50, 50)),
                                slt.Flip()])
-        img1 = np.ones((100, 100, 3), dtype=np.int32)
-        img2 = np.ones((110, 110, 3), dtype=np.int32)
+        img1 = np.ones((100, 100, 3), dtype=np.uint8)
+        img2 = np.ones((110, 110, 3), dtype=np.uint8)
         trf({'images': (img1, img2)})
 
     Parameters

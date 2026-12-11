@@ -9,8 +9,8 @@ import solt.transforms as slt
 from solt.core import BoundingBoxes, Keypoints
 from solt.utils import validate_numeric_range_parameter, validate_parameter
 
-SUPPORTED = (np.uint8, np.uint16, np.int16, np.float16, np.float32, np.float64)
-UNSUPPORTED = (bool, np.int8, np.int32, np.int64, np.uint32, np.uint64, object)
+SUPPORTED = (np.uint8, np.uint16)
+UNSUPPORTED = (bool, np.int8, np.int16, np.float16, np.float32, np.float64, np.int32, np.int64, np.uint32, np.uint64, object)
 
 
 def _img(dtype=np.uint8, shape=(6, 7, 3)):
@@ -33,7 +33,7 @@ def test_supported_image_dtypes(dtype):
 def test_unsupported_image_dtype_container(dtype):
     with pytest.raises(TypeError) as e:
         slc.DataContainer((_img(dtype),), "I")
-    _check(e, np.dtype(dtype).name, "uint8", "float64")
+    _check(e, np.dtype(dtype).name, "uint8", "uint16")
 
 
 @pytest.mark.parametrize("dtype", UNSUPPORTED)
@@ -242,3 +242,21 @@ def test_bounding_boxes_messages():
     with pytest.raises(ValueError) as e:
         BoundingBoxes(np.zeros((1, 4)), 5, 5, unclipped=np.zeros((2, 4)))
     _check(e, "unclipped", "(2, 4)")
+
+
+@pytest.mark.parametrize("with_image", [False, True])
+def test_keypoints_without_frame_raise_clear_error(with_image):
+    kp = Keypoints(np.zeros((2, 2)))
+    items, fmt = ((_img(), kp), "IP") if with_image else ((kp,), "P")
+    with pytest.raises(ValueError) as e:
+        slc.DataContainer(items, fmt)
+    _check(e, "DataContainer: keypoints must have a coordinate frame", "height=None", "width=None", "Keypoints")
+
+
+def test_keypoints_with_frame_and_no_image_work_through_transforms_and_to_torch():
+    pts = np.array([[1.0, 2.0], [3.0, 1.0]])
+    dc = slc.DataContainer((Keypoints(pts.copy(), 6, 8),), "P")
+    res = slt.Flip(axis=1, p=1)(dc)
+    assert np.allclose(res.data[0].data, [[6.0, 2.0], [4.0, 1.0]])
+    t = solt.Stream([slt.Pad((2, 2))])(dc, return_torch=True, as_dict=False)
+    assert t.shape == (2, 2)

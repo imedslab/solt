@@ -13,8 +13,8 @@ Constants module
 
 .. data:: ALLOWED_IMAGE_DTYPES
 
-    Defines the allowed dtypes of images: ``uint8``, ``uint16``, ``int16``, ``float16``, ``float32`` and
-    ``float64``. A ``DataContainer`` raises ``TypeError`` for images of other dtypes.
+    Defines the allowed dtypes of images: ``uint8`` and ``uint16``.
+    A ``DataContainer`` raises ``TypeError`` for images of other dtypes.
 
 .. data:: ALLOWED_CROPS
 

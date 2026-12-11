@@ -15,6 +15,4 @@ ALLOWED_BLURS = {"g", "m", "mo"}
 ALLOWED_COLOR_CONVERSIONS = {"gs2rgb", "rgb2gs", "none"}
 DTYPES_MAX = {np.dtype(dtype): np.iinfo(dtype).max for dtype in (np.uint8, np.uint16)}
 ALLOWED_GRIDMASK_MODES = {"crop", "reverse", "reserve", "none"}
-ALLOWED_IMAGE_DTYPES = frozenset(
-    np.dtype(dtype) for dtype in (np.uint8, np.uint16, np.int16, np.float16, np.float32, np.float64)
-)
+ALLOWED_IMAGE_DTYPES = frozenset(np.dtype(dtype) for dtype in (np.uint8, np.uint16))

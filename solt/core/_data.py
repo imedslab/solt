@@ -43,16 +43,16 @@ class DataContainer(object):
         from solt.core import DataContainer
         import numpy as np
 
-        img1 = np.ones((100, 100, 3), dtype=np.int32)
-        img2 = np.ones((110, 110, 3), dtype=np.int32)
+        img1 = np.ones((100, 100, 3), dtype=np.uint8)
+        img2 = np.ones((110, 110, 3), dtype=np.uint8)
         trf_img = DataContainer.from_dict({'images': (img1, img2)})
 
     Parameters
     ----------
     data : tuple
         Data items stored in a tuple. Images, masks and distance maps must be ``numpy.ndarray`` objects. Images are
-        ``HxW`` or ``HxWxC`` arrays of the dtype ``uint8``, ``uint16``, ``int16``, ``float16``, ``float32`` or
-        ``float64`` (``solt.constants.ALLOWED_IMAGE_DTYPES``), other dtypes (e.g. ``bool``, ``int32``, ``int64``)
+        ``HxW`` or ``HxWxC`` arrays of the dtype ``uint8`` or ``uint16``
+        (``solt.constants.ALLOWED_IMAGE_DTYPES``), other dtypes (e.g. ``bool``, ``int16``, ``float32``)
         raise ``TypeError``. Masks are ``HxW`` or ``HxWxC`` arrays of any numeric dtype.
     fmt : str
         Data format. Example: 'IMMM' - image and three masks. See ``solt.constants.ALLOWED_TYPES``.
@@ -222,6 +222,12 @@ class DataContainer(object):
                 h = obj.shape[0]
                 w = obj.shape[1]
             elif t == "P" or t == "B":
+                if obj.height is None or obj.width is None:
+                    raise ValueError(
+                        f"DataContainer: keypoints must have a coordinate frame (height and width), got "
+                        f"height={obj.height!r}, width={obj.width!r}; give an image to the container or pass "
+                        f"the height and the width to Keypoints"
+                    )
                 h = obj.height
                 w = obj.width
             elif t == "L":
@@ -430,8 +436,7 @@ class DataContainer(object):
         This method converts the DataContainer Content into a dict or a list PyTorch objects
 
         Images are converted to ``CxHxW`` tensors in the 0-1 range: ``uint8`` images are divided by 255 and
-        ``uint16`` images by 65535. Floating point images are taken to be in the 0-1 range already, so they are
-        not divided and keep their dtype.
+        ``uint16`` images by 65535.
 
         Parameters
         ----------
@@ -470,10 +475,7 @@ class DataContainer(object):
                     # HxW (grayscale) -> HxWx1
                     el = el[:, :, np.newaxis]
                 el = el.transpose((2, 0, 1))
-                if np.issubdtype(el.dtype, np.floating):
-                    # Already in 0-1. The copy protects the caller's array from the in-place normalization
-                    img = torch.from_numpy(el.copy())
-                elif el.dtype == np.uint16:
+                if el.dtype == np.uint16:
                     img = torch.from_numpy(np.ascontiguousarray(el, dtype=np.float32)).div(65535.0)
                 else:
                     # Arrays with negative strides, e.g. reversed channels, cannot be converted into tensors

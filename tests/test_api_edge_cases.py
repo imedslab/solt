@@ -489,7 +489,7 @@ def test_pipeline_is_loaded_from_a_string_with_its_content(dump, load, strip):
     ids=["none", "int", "str", "tuple", "list", "dict", "array", "object"],
 )
 def test_data_container_is_not_equal_to_other_objects(other):
-    dc = slc.DataContainer((np.zeros((4, 4, 1)),), "I")
+    dc = slc.DataContainer((np.zeros((4, 4, 1), np.uint8),), "I")
 
     assert (dc == other) is False
     assert (dc != other) is True
