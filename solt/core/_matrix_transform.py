@@ -11,6 +11,11 @@ from solt.utils import distance_map_border, distance_map_handler, img_shape_chec
 from ._annotations import Keypoints
 from ._base_transforms import BaseTransform, InterpolationPropertyHolder, PaddingPropertyHolder
 
+_SUPPORTED_WARP = (
+    "supported are uint8, uint16, int16, float16, float32 and float64 data, and int8 and int32 data with the "
+    "nearest interpolation"
+)
+
 
 class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropertyHolder):
     """
@@ -291,7 +296,7 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
         def warp(chunk):
             return cv2.warpPerspective(chunk, transf_m, (w_new, h_new), flags=interp, borderMode=padding)
 
-        return self._warp_in_groups(warp, img)
+        return self._warp_in_groups(warp, img, settings)
 
     def _apply_img_or_mask_affine(self, img: np.ndarray, settings: dict):
         h_new, w_new = self.state_dict["h_new"], self.state_dict["w_new"]
@@ -301,27 +306,36 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
         def warp(chunk):
             return cv2.warpAffine(chunk, transf_m[:2, :], (w_new, h_new), flags=interp, borderMode=padding)
 
-        return self._warp_in_groups(warp, img)
+        return self._warp_in_groups(warp, img, settings)
 
-    @staticmethod
-    def _warp_in_groups(warp, img: np.ndarray):
+    def _warp_in_groups(self, warp, img: np.ndarray, settings: dict):
         """
         Warps the image or mask in groups of at most 4 channels, since OpenCV gives wrong values (and fails for the
         bicubic interpolation) with more channels. Raises ``TypeError``, if OpenCV cannot warp the data.
 
         """
 
+        interpolation, padding = (
+            settings[name][0] if settings[name][1] == "strict" else getattr(self, name)[0]
+            for name in ("interpolation", "padding")
+        )
+
         def apply(chunk):
             try:
                 res = warp(chunk)
             except cv2.error as e:
                 raise TypeError(
-                    f"Matrix transforms cannot be applied to the data of type {chunk.dtype} "
-                    "with this interpolation and padding!"
+                    f"{type(self).__name__}: data of dtype {chunk.dtype} cannot be warped with "
+                    f"interpolation={interpolation!r} and padding={padding!r}, got shape {img.shape}; "
+                    f"{_SUPPORTED_WARP}"
                 ) from e
             if res.dtype != chunk.dtype:
                 # E.g. OpenCV warps int64 and uint64 data as int32
-                raise TypeError(f"Matrix transforms cannot be applied to the data of type {chunk.dtype}!")
+                raise TypeError(
+                    f"{type(self).__name__}: data of dtype {chunk.dtype} cannot be warped with "
+                    f"interpolation={interpolation!r} and padding={padding!r}, got shape {img.shape}; "
+                    f"{_SUPPORTED_WARP}"
+                )
             if chunk.ndim == 3 and res.ndim == 2:
                 res = res[:, :, np.newaxis]
             return res
@@ -462,7 +476,9 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
 
         """
         if self.padding[0] == "r":
-            raise ValueError("Cannot apply transform to keypoints with reflective padding!")
+            raise ValueError(
+                f"{type(self).__name__}: padding must not be reflective ('r') for keypoints, got {self.padding[0]!r}"
+            )
 
         pts_data = pts.data.copy()
 

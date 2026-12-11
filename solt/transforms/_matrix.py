@@ -115,7 +115,7 @@ class Rotate90(Rotate):
 
     def __init__(self, k=0, p=0.5, ignore_fast_mode=False):
         if not isinstance(k, numbers.Integral):
-            raise TypeError("Argument `k` must be an integer!")
+            raise TypeError(f"Rotate90: k must be an integer, got {k!r} of type {type(k).__name__}")
         k = int(k)
         super(Rotate90, self).__init__(p=p, angle_range=(k * 90, k * 90), ignore_fast_mode=ignore_fast_mode)
         self.k = k
@@ -489,10 +489,14 @@ class Projection(MatrixTransform):
             affine_transforms = Stream()
 
         if not isinstance(affine_transforms, Stream):
-            raise TypeError("Affine transforms must be a Stream")
+            raise TypeError(
+                f"Projection: affine_transforms must be a Stream or None, got {type(affine_transforms).__name__}"
+            )
         for trf in affine_transforms.transforms:
             if not isinstance(trf, MatrixTransform):
-                raise TypeError("Affine transforms must be a MatrixTransform")
+                raise TypeError(
+                    "Projection: affine_transforms must contain only MatrixTransform, " f"got {type(trf).__name__}"
+                )
 
         self.affine_transforms = affine_transforms
         self.v_range = validate_numeric_range_parameter(v_range, self._default_range)  # projection components.

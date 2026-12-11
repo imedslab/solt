@@ -70,7 +70,10 @@ def cv_image_handler(method):
         if dtype == np.float16:
             img = img.astype(np.float32)
         elif dtype not in _CV_IMAGE_DTYPES:
-            raise TypeError(f"The type {dtype.name} of the image is not supported by {type(self).__name__}!")
+            raise TypeError(
+                f"{type(self).__name__}: image dtype must be one of uint8, int8, uint16, int16, int32, float16, "
+                f"float32 or float64, got {dtype.name} (shape {img.shape})"
+            )
         return method(self, img, settings).astype(dtype, copy=False)
 
     return wrapper
@@ -95,7 +98,7 @@ class Flip(BaseTransform):
     def __init__(self, p=0.5, axis=1, data_indices=None):
         super(Flip, self).__init__(p=p, data_indices=data_indices)
         if axis not in [-1, 0, 1]:
-            raise ValueError("Incorrect Value of axis!")
+            raise ValueError(f"Flip: axis must be one of -1, 0, 1, got {axis!r}")
 
         self.axis = axis
 
@@ -169,7 +172,9 @@ class Pad(BaseTransform, PaddingPropertyHolder):
 
         pad_to = _to_ints(pad_to)
         if not isinstance(pad_to, (tuple, list, int)) and (pad_to is not None):
-            raise TypeError("The argument pad_to has to be tuple, list or None!")
+            raise TypeError(
+                f"Pad: pad_to must be an int, a tuple, a list or None, got {pad_to!r} of type {type(pad_to).__name__}"
+            )
         if isinstance(pad_to, int):
             pad_to = (pad_to, pad_to)
 
@@ -250,7 +255,7 @@ class Pad(BaseTransform, PaddingPropertyHolder):
         if self.pad_to is None:
             return pts
         if self.padding[0] != "z":
-            raise ValueError("Padding must be 'z'")
+            raise ValueError(f"Pad: padding must be 'z' for keypoints, got {self.padding[0]!r}")
         pts_data = _signed(pts.data)
 
         pad_h_top, pad_h_bottom = self.state_dict["pad_h"]
@@ -298,7 +303,10 @@ class Resize(BaseTransform, InterpolationPropertyHolder):
         resize_to = _to_ints(resize_to)
         if resize_to is not None:
             if not isinstance(resize_to, (tuple, list, int)) and (resize_to is not None):
-                raise TypeError("The argument resize_to has an incorrect type!")
+                raise TypeError(
+                    f"Resize: resize_to must be an int, a tuple, a list or None, got {resize_to!r} "
+                    f"of type {type(resize_to).__name__}"
+                )
 
         self.resize_to = resize_to
         self.keep_ar = keep_ar
@@ -418,16 +426,19 @@ class Crop(BaseTransform):
         crop_to = _to_ints(crop_to)
         if crop_to is not None:
             if not isinstance(crop_to, (int, tuple, list)):
-                raise TypeError("Argument crop_to has an incorrect type!")
+                raise TypeError(
+                    f"Crop: crop_to must be an int, a tuple, a list or None, got {crop_to!r} "
+                    f"of type {type(crop_to).__name__}"
+                )
             if crop_mode not in ALLOWED_CROPS:
-                raise ValueError("Argument crop_mode has an incorrect type!")
+                raise ValueError(f"Crop: crop_mode must be one of {sorted(ALLOWED_CROPS)}, got {crop_mode!r}")
 
             if isinstance(crop_to, list):
                 crop_to = tuple(crop_to)
 
             if isinstance(crop_to, tuple):
                 if not isinstance(crop_to[0], int) or not isinstance(crop_to[1], int):
-                    raise TypeError("Incorrect type of the crop_to!")
+                    raise TypeError(f"Crop: crop_to must be an int or a pair of int, got {crop_to!r}")
 
             if isinstance(crop_to, int):
                 crop_to = (crop_to, crop_to)
@@ -439,7 +450,9 @@ class Crop(BaseTransform):
         h, w = super(Crop, self).sample_transform(data)
         if self.crop_to is not None:
             if self.crop_to[0] > w or self.crop_to[1] > h:
-                raise ValueError("Crop size must be less than the image size")
+                raise ValueError(
+                    f"Crop: crop_to must not exceed the image size (width, height) = {(w, h)}, got {self.crop_to}"
+                )
 
             if self.crop_mode == "r":
                 self.state_dict["x"] = int(random.random() * (w - self.crop_to[0] + 1))
@@ -511,18 +524,21 @@ class RandomResizedCrop(BaseTransform, InterpolationPropertyHolder):
         self.scale = validate_numeric_range_parameter(scale, (0.08, 1.0), min_val=0, max_val=1)
         self.ratio = validate_numeric_range_parameter(ratio, (0.75, 1.3333333333333333), min_val=0)
         if self.ratio[0] == 0:
-            raise ValueError("Aspect ratio must be positive!")
+            raise ValueError(f"RandomResizedCrop: ratio must be positive, got {ratio!r}")
         resize_to = _to_ints(resize_to)
         if resize_to is not None:
             if not isinstance(resize_to, (int, tuple, list)):
-                raise TypeError("Argument crop_to has an incorrect type!")
+                raise TypeError(
+                    f"RandomResizedCrop: resize_to must be an int, a tuple, a list or None, got {resize_to!r} "
+                    f"of type {type(resize_to).__name__}"
+                )
 
             if isinstance(resize_to, list):
                 resize_to = tuple(resize_to)
 
             if isinstance(resize_to, tuple):
                 if not isinstance(resize_to[0], int) or not isinstance(resize_to[1], int):
-                    raise TypeError("Incorrect type of the crop_to!")
+                    raise TypeError(f"RandomResizedCrop: resize_to must be an int or a pair of int, got {resize_to!r}")
 
             if isinstance(resize_to, int):
                 resize_to = (resize_to, resize_to)
