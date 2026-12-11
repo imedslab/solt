@@ -11,6 +11,11 @@ Constants module
     ``'I'`` - image, ``'M'`` - mask, ``'D'`` - distance map (e.g. signed distance field),
     ``'L'`` - labels, ``'P'`` - Keypoints, ``'B'`` - bounding boxes.
 
+.. data:: ALLOWED_IMAGE_DTYPES
+
+    Defines the allowed dtypes of images: ``uint8``, ``uint16``, ``int16``, ``float16``, ``float32`` and
+    ``float64``. A ``DataContainer`` raises ``TypeError`` for images of other dtypes.
+
 .. data:: ALLOWED_CROPS
 
     Defines the allowed crops. Can be ``'r'`` - random crop, ``'c'`` - center crop, or a corner crop:
@@ -38,6 +43,7 @@ Constants module
 from ._constants import (
     ALLOWED_BLURS,
     ALLOWED_TYPES,
+    ALLOWED_IMAGE_DTYPES,
     ALLOWED_CROPS,
     ALLOWED_PADDINGS,
     ALLOWED_INTERPOLATIONS,
@@ -49,6 +55,7 @@ from ._constants import (
 __all__ = [
     "ALLOWED_BLURS",
     "ALLOWED_TYPES",
+    "ALLOWED_IMAGE_DTYPES",
     "ALLOWED_CROPS",
     "ALLOWED_PADDINGS",
     "ALLOWED_INTERPOLATIONS",

@@ -121,9 +121,9 @@ def from_dict(transforms):
     """
 
     if not isinstance(transforms, dict):
-        raise TypeError("Transforms must be a dict!")
+        raise TypeError(f"from_dict: transforms must be a dict, got {type(transforms).__name__}")
     if len(transforms) != 1:
-        raise ValueError(f"A serialized transform must be a dict with one key, got {list(transforms)}")
+        raise ValueError(f"from_dict: transforms must be a dict with one key, got {list(transforms)}")
     ((t, kwargs),) = transforms.items()
 
     # The arguments are collected in a new dict, so that the given one stays unchanged and can be loaded again
@@ -138,7 +138,7 @@ def from_dict(transforms):
     if t in Serializable.registry:
         cls = Serializable.registry[t]
     else:
-        raise ValueError(f"Could not find {t} in the registry!")
+        raise ValueError(f"from_dict: the key of transforms must be a registered transform, got {t!r}")
 
     return cls(**kwargs)
 
@@ -216,7 +216,10 @@ def img_shape_checker(method):
             h, w = res.shape
             return res.reshape((h, w, 1))
         elif len(res.shape) != 3:
-            raise ValueError
+            raise ValueError(
+                f"{method.__name__}: the result must be an HxW or HxWxC array, got {len(res.shape)} dimensions "
+                f"(shape {res.shape})"
+            )
 
         return res
 
@@ -295,7 +298,10 @@ def mask_handler(method):
         if dtype == np.int64 and mask.size:
             info = np.iinfo(np.int32)
             if mask.min() < info.min or mask.max() > info.max:
-                raise ValueError("Values of int64 masks must be in the int32 range for this transform!")
+                raise ValueError(
+                    f"{method.__name__}: values of int64 masks must be in the int32 range for this transform, "
+                    f"got [{mask.min()}, {mask.max()}]"
+                )
         if dtype in processed_as:
             mask = mask.astype(processed_as[dtype])
 
@@ -333,16 +339,18 @@ def mask_to_sdf(mask, max_distance=None, dtype=np.float32):
 
     """
     if not isinstance(mask, np.ndarray):
-        raise TypeError("Mask must be a numpy array!")
+        raise TypeError(f"mask_to_sdf: mask must be a numpy.ndarray, got {type(mask).__name__}")
     if mask.ndim not in (2, 3):
-        raise ValueError("Mask must be an HxW or HxWxC array!")
+        raise ValueError(
+            f"mask_to_sdf: mask must be an HxW or HxWxC array, got {mask.ndim} dimensions (shape {mask.shape})"
+        )
     if not np.issubdtype(np.dtype(dtype), np.floating):
-        raise TypeError("The type of the SDF must be a floating point one!")
+        raise TypeError(f"mask_to_sdf: dtype must be a floating point type, got {np.dtype(dtype).name}")
     if max_distance is not None:
         if not isinstance(max_distance, numbers.Real) or isinstance(max_distance, bool):
-            raise TypeError("Maximum distance must be a number!")
+            raise TypeError(f"mask_to_sdf: max_distance must be a number or None, got {max_distance!r}")
         if max_distance <= 0:
-            raise ValueError("Maximum distance must be positive!")
+            raise ValueError(f"mask_to_sdf: max_distance must be positive, got {max_distance!r}")
 
     if mask.ndim == 3:
         return np.stack([mask_to_sdf(mask[:, :, c], max_distance, dtype) for c in range(mask.shape[2])], axis=-1)
@@ -386,7 +394,7 @@ def distance_map_border(border_mode, settings):
     return cv2.BORDER_CONSTANT, (float(settings["fill"]),) * 4
 
 
-def validate_parameter(parameter, allowed_modes, default_value, basic_type=str, heritable=True):
+def validate_parameter(parameter, allowed_modes, default_value, basic_type=str, heritable=True, name="parameter"):
     """
     Validates the parameter and wraps it into a tuple with the
     inheritance option (if parameter is not a tuple already).
@@ -407,6 +415,8 @@ def validate_parameter(parameter, allowed_modes, default_value, basic_type=str, 
         Type of the parameter.
     heritable : bool
         Whether to check for heretability option.
+    name : str
+        Name of the parameter for the error messages.
 
     Returns
     -------
@@ -426,25 +436,36 @@ def validate_parameter(parameter, allowed_modes, default_value, basic_type=str, 
 
     if isinstance(parameter, tuple) and heritable:
         if len(parameter) != 2:
-            raise ValueError
+            raise ValueError(f"validate_parameter: {name} must be a tuple of 2 elements, got {parameter!r}")
         if not isinstance(parameter[0], basic_type):
-            raise TypeError
+            raise TypeError(
+                f"validate_parameter: the first element of {name} must be of type {basic_type.__name__}, "
+                f"got {parameter[0]!r}"
+            )
         if parameter[0] not in allowed_modes:
-            raise ValueError
+            raise ValueError(
+                f"validate_parameter: the first element of {name} must be one of {sorted(allowed_modes)}, "
+                f"got {parameter[0]!r}"
+            )
         if parameter[1] not in {"inherit", "strict"}:
-            raise ValueError
+            raise ValueError(
+                f"validate_parameter: the second element of {name} must be 'inherit' or 'strict', got {parameter[1]!r}"
+            )
     elif heritable:
-        raise NotImplementedError
+        raise NotImplementedError(
+            f"validate_parameter: {name} must be of type {basic_type.__name__} or a tuple (value, 'inherit' or "
+            f"'strict'), got {type(parameter).__name__}"
+        )
     else:
         if not isinstance(parameter, basic_type):
-            raise TypeError(f"Parameter must be of type {basic_type.__name__}, got {parameter!r}")
+            raise TypeError(f"validate_parameter: {name} must be of type {basic_type.__name__}, got {parameter!r}")
         if parameter not in allowed_modes:
-            raise ValueError(f"Parameter must be one of {sorted(allowed_modes)}, got {parameter!r}")
+            raise ValueError(f"validate_parameter: {name} must be one of {sorted(allowed_modes)}, got {parameter!r}")
 
     return parameter
 
 
-def validate_numeric_range_parameter(parameter, default_val, min_val=None, max_val=None):
+def validate_numeric_range_parameter(parameter, default_val, min_val=None, max_val=None, name="parameter"):
     """Validates the range-type parameter, e.g. angle in Random Rotation.
 
     Parameters
@@ -457,6 +478,9 @@ def validate_numeric_range_parameter(parameter, default_val, min_val=None, max_v
         Check whether the parameter is greater or equal than this. Optional.
     max_val: None or float or int
         Check whether the parameter is less or equal than this. Optional.
+    name : str
+        Name of the parameter for the error messages.
+
     Returns
     -------
     out : tuple
@@ -465,7 +489,7 @@ def validate_numeric_range_parameter(parameter, default_val, min_val=None, max_v
     """
 
     if not isinstance(default_val, tuple):
-        raise TypeError
+        raise TypeError(f"validate_numeric_range_parameter: default_val must be a tuple, got {default_val!r}")
 
     if parameter is None:
         parameter = default_val
@@ -474,24 +498,27 @@ def validate_numeric_range_parameter(parameter, default_val, min_val=None, max_v
         parameter = tuple(parameter)
 
     if not isinstance(parameter, tuple):
-        raise TypeError
+        raise TypeError(
+            f"validate_numeric_range_parameter: {name} must be a tuple of 2 numbers or None, "
+            f"got {type(parameter).__name__}"
+        )
 
     if len(parameter) != 2:
-        raise ValueError
-
-    if parameter[0] > parameter[1]:
-        raise ValueError
+        raise ValueError(f"validate_numeric_range_parameter: {name} must be a tuple of 2 numbers, got {parameter!r}")
 
     if not all(isinstance(x, (int, float, np.integer, np.floating)) for x in parameter):
-        raise TypeError("Incorrect type of the parameter!")
+        raise TypeError(f"validate_numeric_range_parameter: {name} must contain only numbers, got {parameter!r}")
+
+    if parameter[0] > parameter[1]:
+        raise ValueError(f"validate_numeric_range_parameter: {name} must be sorted (min <= max), got {parameter!r}")
     parameter = tuple(_to_builtin(x) for x in parameter)
 
     if min_val is not None:
         if parameter[0] < min_val or parameter[1] < min_val:
-            raise ValueError
+            raise ValueError(f"validate_numeric_range_parameter: {name} must be >= {min_val}, got {parameter!r}")
 
     if max_val is not None:
         if parameter[0] > max_val or parameter[1] > max_val:
-            raise ValueError
+            raise ValueError(f"validate_numeric_range_parameter: {name} must be <= {max_val}, got {parameter!r}")
 
     return parameter

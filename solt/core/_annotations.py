@@ -33,7 +33,7 @@ class Keypoints(object):
 
     def __setitem__(self, idx, value):
         if not isinstance(value, np.ndarray):
-            raise TypeError
+            raise TypeError(f"Keypoints: value must be a numpy.ndarray, got {type(value).__name__}")
         self.__data[idx, :] = value
 
     @property
@@ -53,6 +53,8 @@ class Keypoints(object):
         self.__width = value
 
     def __eq__(self, other):
+        if not isinstance(other, Keypoints):
+            return False
         dim_equal = (self.height == other.height) and (self.width == other.width)
         data_equal = np.array_equal(self.data, other.data)
 
@@ -94,20 +96,22 @@ class BoundingBoxes(object):
 
     def __init__(self, boxes=None, height=None, width=None, fmt="voc", labels=None, unclipped=None):
         if fmt not in self.FORMATS:
-            raise ValueError(f"Unknown format of bounding boxes: {fmt}. Allowed: {self.FORMATS}")
+            raise ValueError(f"BoundingBoxes: fmt must be one of {self.FORMATS}, got {fmt!r}")
         for size in (height, width):
             if not isinstance(size, numbers.Real) or size <= 0:
-                raise ValueError("Height and width of bounding boxes must be positive numbers!")
+                raise ValueError(
+                    f"BoundingBoxes: height and width must be positive numbers, got height={height!r}, width={width!r}"
+                )
 
         boxes = np.zeros((0, 4)) if boxes is None else np.array(boxes, dtype=float)
         if boxes.size == 0:
             boxes = boxes.reshape((0, 4))
         if boxes.ndim != 2 or boxes.shape[1] != 4:
-            raise ValueError("Bounding boxes must be an Nx4 array!")
+            raise ValueError(f"BoundingBoxes: boxes must be an Nx4 array, got shape {boxes.shape}")
 
         boxes = BoundingBoxes._to_voc(boxes, fmt, height, width)
         if np.any(boxes[:, 2] < boxes[:, 0]) or np.any(boxes[:, 3] < boxes[:, 1]):
-            raise ValueError("Bounding boxes must have x_max >= x_min and y_max >= y_min!")
+            raise ValueError("BoundingBoxes: boxes must have x_max >= x_min and y_max >= y_min, got boxes that do not")
 
         if labels is not None:
             labels = np.asarray(labels)
@@ -115,12 +119,17 @@ class BoundingBoxes(object):
                 # An empty list has no type, the labels of objects are integers
                 labels = labels.astype(np.int64)
             if labels.shape != (boxes.shape[0],):
-                raise ValueError("There must be one label per bounding box!")
+                raise ValueError(
+                    f"BoundingBoxes: labels must have one label per box, got shape {labels.shape} "
+                    f"for {len(boxes)} boxes"
+                )
 
         if unclipped is not None:
             unclipped = np.asarray(unclipped, dtype=float)
             if unclipped.shape != boxes.shape:
-                raise ValueError("Unclipped boxes must have the same shape as the boxes!")
+                raise ValueError(
+                    f"BoundingBoxes: unclipped must have the shape of the boxes {boxes.shape}, got {unclipped.shape}"
+                )
 
         self.__data = boxes
         self.__height = height
@@ -158,7 +167,7 @@ class BoundingBoxes(object):
 
         """
         if fmt not in self.FORMATS:
-            raise ValueError(f"Unknown format of bounding boxes: {fmt}. Allowed: {self.FORMATS}")
+            raise ValueError(f"BoundingBoxes.to: fmt must be one of {self.FORMATS}, got {fmt!r}")
         boxes = self.__data.copy()
         if fmt == "voc":
             return boxes

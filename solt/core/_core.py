@@ -98,7 +98,9 @@ class Stream(Serializable):
 
         for trf in transforms:
             if not isinstance(trf, BaseTransform) and not isinstance(trf, Stream):
-                raise TypeError("Unknown transform type found in the Stream!")
+                raise TypeError(
+                    "Stream: transforms must contain BaseTransform or Stream objects, " f"got {type(trf).__name__}"
+                )
         self.shuffle = shuffle
         self.in_place = in_place
         self.max_bbox_area_loss = Stream._validate_fraction(max_bbox_area_loss, "max_bbox_area_loss")
@@ -125,7 +127,7 @@ class Stream(Serializable):
 
         """
         if not isinstance(value, bool):
-            raise TypeError("Ignore fast mode must be bool!")
+            raise TypeError(f"Stream.reset_ignore_fast_mode: value must be a bool, got {type(value).__name__}")
         self.ignore_fast_mode = value
         for trf in self.transforms:
             if isinstance(trf, MatrixTransform):
@@ -271,7 +273,10 @@ class Stream(Serializable):
                     else:
                         transforms_stack[-1].fuse_with(trf)
             else:
-                raise TypeError("Nested streams or other transforms but the `Matrix` ones are not supported!")
+                raise TypeError(
+                    "Stream: the optimized stack supports only the Matrix transforms, "
+                    f"got {type(trf).__name__} (use optimize_stack=False for nested streams and other transforms)"
+                )
 
         if len(transforms_stack) > 0:
             transforms_stack[-1].correct_transform()
@@ -282,9 +287,9 @@ class Stream(Serializable):
         if value is None:
             return None
         if not isinstance(value, numbers.Real) or isinstance(value, bool):
-            raise TypeError(f"{name} must be a number or None!")
+            raise TypeError(f"Stream: {name} must be a number or None, got {value!r}")
         if not 0 <= value <= 1:
-            raise ValueError(f"{name} must be between 0 and 1!")
+            raise ValueError(f"Stream: {name} must be between 0 and 1, got {value!r}")
         return value.item() if isinstance(value, np.generic) else value
 
     def _apply(self, data):
@@ -419,7 +424,9 @@ class Stream(Serializable):
                     # A stream with its own __call__ must still run its logic
                     data = trf(data, return_torch=False)
             else:
-                raise TypeError("Unknown transform type found in the Stream!")
+                raise TypeError(
+                    "Stream: transforms must contain BaseTransform or Stream objects, " f"got {type(trf).__name__}"
+                )
         return data
 
 
@@ -480,19 +487,24 @@ class SelectiveStream(Stream):
         if isinstance(n, (tuple, list)):
             n = tuple(n)
             if len(n) == 0:
-                raise ValueError("Tuple of numbers of transforms to sample must not be empty")
+                raise ValueError("SelectiveStream: n must be a non-empty tuple of ints or an int, got an empty tuple")
             if not all(isinstance(x, numbers.Integral) and not isinstance(x, bool) for x in n):
-                raise TypeError("Tuple of numbers of transforms to sample must contain only ints")
+                raise TypeError(f"SelectiveStream: n must contain only ints, got {n!r}")
             n = tuple(int(x) for x in n)
         elif not isinstance(n, numbers.Integral):
-            raise TypeError("Number of transforms to sample must be an int or a tuple of ints")
+            raise TypeError(f"SelectiveStream: n must be an int or a tuple of ints, got {n!r}")
         else:
             n = int(n)
         if any(x < 0 or x > len(transforms) for x in (n if isinstance(n, tuple) else (n,))):
-            raise ValueError("Number of transforms to sample must be between 0 and the number of transforms")
+            raise ValueError(
+                f"SelectiveStream: n must be between 0 and the number of transforms ({len(transforms)}), got {n!r}"
+            )
         if probs is not None:
             if len(probs) != len(transforms):
-                raise ValueError("Number of probabilities must be equal to the number of transforms")
+                raise ValueError(
+                    f"SelectiveStream: probs must have one probability per transform ({len(transforms)}), "
+                    f"got {len(probs)}"
+                )
         self.n = n
         self.probs = probs
 

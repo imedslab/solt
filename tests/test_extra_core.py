@@ -7,11 +7,11 @@ import solt.core as slc
 import solt.transforms as slt
 
 
-def test_comparing_keypoints_with_other_objects_raises_attribute_error():
+def test_comparing_keypoints_with_other_objects_returns_false():
     kpts = slc.Keypoints(np.array([[0.0, 1.0]]), 4, 4)
 
-    with pytest.raises(AttributeError):
-        kpts == None  # noqa: E711
+    assert not (kpts == None)  # noqa: E711
+    assert kpts != "keypoints"
 
 
 def test_data_containers_with_keypoints_are_compared_without_errors():

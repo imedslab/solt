@@ -1,0 +1,244 @@
+"""Validation of the inputs of the data container and clear error messages of the core classes."""
+
+import numpy as np
+import pytest
+
+import solt
+import solt.core as slc
+import solt.transforms as slt
+from solt.core import BoundingBoxes, Keypoints
+from solt.utils import validate_numeric_range_parameter, validate_parameter
+
+SUPPORTED = (np.uint8, np.uint16, np.int16, np.float16, np.float32, np.float64)
+UNSUPPORTED = (bool, np.int8, np.int32, np.int64, np.uint32, np.uint64, object)
+
+
+def _img(dtype=np.uint8, shape=(6, 7, 3)):
+    return np.zeros(shape, dtype=dtype)
+
+
+def _check(exc_info, *parts):
+    msg = str(exc_info.value)
+    assert msg, "the message is empty"
+    for part in parts:
+        assert part in msg, f"{part!r} not in {msg!r}"
+
+
+@pytest.mark.parametrize("dtype", SUPPORTED)
+def test_supported_image_dtypes(dtype):
+    assert slc.DataContainer((_img(dtype),), "I").data[0].dtype == dtype
+
+
+@pytest.mark.parametrize("dtype", UNSUPPORTED)
+def test_unsupported_image_dtype_container(dtype):
+    with pytest.raises(TypeError) as e:
+        slc.DataContainer((_img(dtype),), "I")
+    _check(e, np.dtype(dtype).name, "uint8", "float64")
+
+
+@pytest.mark.parametrize("dtype", UNSUPPORTED)
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda x: {"image": x},
+        lambda x: {"images": (x,)},
+        lambda x: x,
+        lambda x: slc.DataContainer((x,), "I"),
+        lambda x: slc.DataContainer.from_dict({"image": x}),
+    ],
+    ids=["dict", "dict-images", "array", "container", "from_dict"],
+)
+def test_unsupported_image_dtype_entry_paths(dtype, wrap):
+    img = _img(dtype)
+    for trf in (slt.Flip(p=1), solt.Stream([slt.Flip(p=1)]), solt.SelectiveStream([slt.Flip(p=1)], n=1)):
+        with pytest.raises(TypeError) as e:
+            trf(wrap(img))
+        _check(e, np.dtype(dtype).name)
+
+
+@pytest.mark.parametrize("dtype", UNSUPPORTED)
+def test_other_items_keep_any_dtype(dtype):
+    arr = np.zeros((6, 7), dtype=dtype)
+    if dtype is not object:
+        slc.DataContainer((_img(), arr), "IM")
+    slc.DataContainer((_img(), np.zeros(3, dtype=dtype)), "IL")
+
+
+@pytest.mark.parametrize("key", ["image", "mask", "distance_map"])
+def test_non_array_items(key):
+    with pytest.raises(TypeError) as e:
+        slc.DataContainer.from_dict({"image": _img(), key: [[1, 2], [3, 4]]} if key != "image" else {key: [[1]]})
+    _check(e, key, "list")
+
+
+def test_non_array_in_plural_keys():
+    with pytest.raises(TypeError) as e:
+        slc.DataContainer.from_dict({"image": _img(), "masks": (_img(shape=(6, 7)), "abc")})
+    _check(e, "mask", "str")
+
+
+def test_from_dict_not_a_dict():
+    with pytest.raises(TypeError) as e:
+        slc.DataContainer.from_dict([_img()])
+    _check(e, "dict", "list")
+
+
+def test_unknown_dict_key():
+    with pytest.raises(ValueError) as e:
+        slt.Flip(p=1)({"imag": _img()})
+    _check(e, "imag", "image", "mask", "keypoints")
+    with pytest.raises(ValueError) as e:
+        slc.DataContainer.from_dict({"image": _img(), "extra": 1, "labl": 1})
+    _check(e, "extra", "labl")
+
+
+def test_empty_dict():
+    with pytest.raises(ValueError) as e:
+        slc.DataContainer.from_dict({})
+    _check(e, "image")
+
+
+def test_mask_without_image_is_supported():
+    assert slc.DataContainer.from_dict({"mask": np.zeros((4, 5), np.uint8)}).data_format == "M"
+
+
+@pytest.mark.parametrize("shape", [(5,), (5, 6, 3, 2)])
+def test_mask_wrong_ndim(shape):
+    with pytest.raises(ValueError) as e:
+        slc.DataContainer((np.zeros(shape, np.uint8),), "M")
+    _check(e, "mask", str(len(shape)))
+
+
+@pytest.mark.parametrize("shape", [(5,), (5, 6, 3, 2)])
+def test_image_wrong_ndim(shape):
+    with pytest.raises(ValueError) as e:
+        slc.DataContainer((np.zeros(shape, np.uint8),), "I")
+    _check(e, "image", str(len(shape)))
+
+
+def test_bad_format_character():
+    with pytest.raises(TypeError) as e:
+        slc.DataContainer((_img(),), "X")
+    _check(e, "X", "I")
+
+
+def test_format_not_a_string():
+    with pytest.raises(TypeError) as e:
+        slc.DataContainer((_img(),), 5)
+    _check(e, "fmt", "int")
+
+
+def test_length_mismatch():
+    with pytest.raises(ValueError) as e:
+        slc.DataContainer((_img(),), "IM")
+    _check(e, "1", "2")
+
+
+def test_data_not_tuple():
+    with pytest.raises(TypeError) as e:
+        slc.DataContainer([_img(), _img()], "II")
+    _check(e, "data", "list")
+    with pytest.raises(TypeError) as e:
+        slc.DataContainer([_img()], "I")
+    _check(e, "data", "list")
+
+
+def test_transform_settings_errors():
+    with pytest.raises(TypeError) as e:
+        slc.DataContainer((_img(),), "I", transform_settings=[1])
+    _check(e, "transform_settings", "list")
+    with pytest.raises(ValueError) as e:
+        slc.DataContainer((_img(),), "I", transform_settings={3: {}})
+    _check(e, "transform_settings", "3")
+    with pytest.raises(TypeError) as e:
+        slc.DataContainer((_img(),), "I", transform_settings={0: 5})
+    _check(e, "transform_settings", "int")
+    with pytest.raises(TypeError) as e:
+        slc.DataContainer((np.zeros(3), _img()), "LI", transform_settings={0: {"padding": "z"}})
+    _check(e, "padding", "L")
+
+
+def test_keypoints_eq_other_types():
+    kp = Keypoints(np.zeros((2, 2)), 5, 5)
+    assert not (kp == None)  # noqa: E711
+    assert kp != "a"
+    assert kp == Keypoints(np.zeros((2, 2)), 5, 5)
+
+
+def test_keypoints_setitem_type():
+    kp = Keypoints(np.zeros((2, 2)), 5, 5)
+    with pytest.raises(TypeError) as e:
+        kp[0] = [1, 2]
+    _check(e, "list", "ndarray")
+
+
+def test_utils_messages():
+    with pytest.raises(ValueError) as e:
+        validate_parameter(("a", "b", "c"), {"a"}, "a")
+    _check(e, "'c'")
+    with pytest.raises(TypeError) as e:
+        validate_parameter((1, "strict"), {"a"}, "a")
+    _check(e, "str", "1")
+    with pytest.raises(ValueError) as e:
+        validate_parameter(("q", "strict"), {"a"}, "a")
+    _check(e, "'q'", "'a'")
+    with pytest.raises(ValueError) as e:
+        validate_parameter(("a", "bad"), {"a"}, "a")
+    _check(e, "'bad'", "inherit", "strict")
+    with pytest.raises(NotImplementedError) as e:
+        validate_parameter(5, {"a"}, "a")
+    _check(e, "int")
+    with pytest.raises(TypeError) as e:
+        validate_numeric_range_parameter((1, 2), 5)
+    _check(e, "default")
+    with pytest.raises(TypeError) as e:
+        validate_numeric_range_parameter(5, (1, 2))
+    _check(e, "int")
+    with pytest.raises(ValueError) as e:
+        validate_numeric_range_parameter((1, 2, 3), (1, 2))
+    _check(e, "(1, 2, 3)")
+    with pytest.raises(ValueError) as e:
+        validate_numeric_range_parameter((3, 2), (1, 2))
+    _check(e, "(3, 2)")
+    with pytest.raises(ValueError) as e:
+        validate_numeric_range_parameter((0, 2), (1, 2), min_val=1)
+    _check(e, "(0, 2)", "1")
+    with pytest.raises(ValueError) as e:
+        validate_numeric_range_parameter((0, 2), (1, 2), max_val=1)
+    _check(e, "(0, 2)", "1")
+
+
+def test_validator_decorator_messages():
+    from solt.utils import img_shape_checker
+
+    @img_shape_checker
+    def f(self):
+        return np.zeros(5)
+
+    with pytest.raises(ValueError) as e:
+        f(None)
+    _check(e, "shape", "(5,)")
+
+
+def test_unknown_data_type_message():
+    with pytest.raises(TypeError) as e:
+        slt.Flip(p=1)([1, 2])
+    _check(e, "list")
+
+
+def test_bounding_boxes_messages():
+    with pytest.raises(ValueError) as e:
+        BoundingBoxes(np.zeros((1, 4)), 0, 5)
+    _check(e, "height", "0")
+    with pytest.raises(ValueError) as e:
+        BoundingBoxes(np.zeros((3, 3)), 5, 5)
+    _check(e, "(3, 3)")
+    with pytest.raises(ValueError) as e:
+        BoundingBoxes(np.array([[3.0, 3, 1, 1]]), 5, 5)
+    _check(e, "x_max")
+    with pytest.raises(ValueError) as e:
+        BoundingBoxes(np.zeros((1, 4)), 5, 5, labels=np.zeros(3))
+    _check(e, "labels", "3", "1")
+    with pytest.raises(ValueError) as e:
+        BoundingBoxes(np.zeros((1, 4)), 5, 5, unclipped=np.zeros((2, 4)))
+    _check(e, "unclipped", "(2, 4)")

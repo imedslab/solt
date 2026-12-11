@@ -6,10 +6,27 @@ import numbers
 import numpy as np
 import torch
 
-from solt.constants import ALLOWED_INTERPOLATIONS, ALLOWED_PADDINGS, ALLOWED_TYPES
+from solt.constants import ALLOWED_IMAGE_DTYPES, ALLOWED_INTERPOLATIONS, ALLOWED_PADDINGS, ALLOWED_TYPES
 from solt.utils import validate_parameter
 
 from ._annotations import BoundingBoxes, Keypoints
+
+_ARRAY_ITEMS = {"I": "image", "M": "mask", "D": "distance_map"}
+_IMAGE_DTYPE_NAMES = sorted(dtype.name for dtype in ALLOWED_IMAGE_DTYPES)
+_DICT_KEYS = (
+    "image",
+    "images",
+    "mask",
+    "masks",
+    "distance_map",
+    "distance_maps",
+    "keypoints",
+    "keypoints_array",
+    "bboxes",
+    "bboxes_array",
+    "label",
+    "labels",
+)
 
 
 class DataContainer(object):
@@ -33,7 +50,10 @@ class DataContainer(object):
     Parameters
     ----------
     data : tuple
-        Data items stored in a tuple
+        Data items stored in a tuple. Images, masks and distance maps must be ``numpy.ndarray`` objects. Images are
+        ``HxW`` or ``HxWxC`` arrays of the dtype ``uint8``, ``uint16``, ``int16``, ``float16``, ``float32`` or
+        ``float64`` (``solt.constants.ALLOWED_IMAGE_DTYPES``), other dtypes (e.g. ``bool``, ``int32``, ``int64``)
+        raise ``TypeError``. Masks are ``HxW`` or ``HxWxC`` arrays of any numeric dtype.
     fmt : str
         Data format. Example: 'IMMM' - image and three masks. See ``solt.constants.ALLOWED_TYPES``.
     transform_settings : dict or None
@@ -56,23 +76,38 @@ class DataContainer(object):
     """
 
     def __init__(self, data, fmt, transform_settings=None):
+        if not isinstance(fmt, str):
+            raise TypeError(f"DataContainer: fmt must be a str, got {type(fmt).__name__}")
+
         if len(fmt) == 1 and not isinstance(data, tuple):
             if not isinstance(data, list):
                 data = (data,)
             else:
-                raise TypeError
+                raise TypeError("DataContainer: data must be a tuple of items, got list")
 
         if not isinstance(data, tuple):
-            raise TypeError
+            raise TypeError(f"DataContainer: data must be a tuple of items, got {type(data).__name__}")
+
+        for t in fmt:
+            if t not in ALLOWED_TYPES:
+                raise TypeError(f"DataContainer: fmt must consist of the characters {sorted(ALLOWED_TYPES)}, got {t!r}")
 
         if len(data) != len(fmt):
-            raise ValueError
+            raise ValueError(
+                f"DataContainer: data must have as many items as fmt has characters, "
+                f"got {len(data)} items and fmt={fmt!r} ({len(fmt)} characters)"
+            )
 
         if transform_settings is not None:
             if not isinstance(transform_settings, dict):
-                raise TypeError
+                raise TypeError(
+                    f"DataContainer: transform_settings must be a dict or None, got {type(transform_settings).__name__}"
+                )
             if not set(transform_settings).issubset(range(len(data))):
-                raise ValueError
+                raise ValueError(
+                    f"DataContainer: the keys of transform_settings must be item indices in [0, {len(data) - 1}], "
+                    f"got {sorted(transform_settings, key=repr)}"
+                )
         else:
             transform_settings = {}
 
@@ -82,7 +117,9 @@ class DataContainer(object):
         for idx in range(len(data)):
             item_settings = transform_settings.get(idx, {})
             if not isinstance(item_settings, dict):
-                raise TypeError
+                raise TypeError(
+                    f"DataContainer: transform_settings[{idx}] must be a dict, got {type(item_settings).__name__}"
+                )
             item_settings = dict(item_settings)
 
             if fmt[idx] in ("I", "M", "D"):
@@ -93,19 +130,21 @@ class DataContainer(object):
                 item_settings["padding"] = self._parse_item_setting(item_settings, "padding", ALLOWED_PADDINGS, "z")
             else:
                 if "interpolation" in item_settings or "padding" in item_settings:
-                    raise TypeError
+                    raise TypeError(
+                        f"DataContainer: transform_settings[{idx}] must not have interpolation and padding "
+                        f"for items of the type {fmt[idx]!r}, which are set for the types 'I', 'M' and 'D' only"
+                    )
 
             if fmt[idx] == "D":
                 item_settings["fill"] = self._parse_fill(item_settings)
             elif "fill" in item_settings:
-                raise TypeError("Fill value can only be set for distance maps!")
+                raise TypeError(
+                    f"DataContainer: transform_settings[{idx}] must have a fill value for distance maps ('D') only, "
+                    f"got it for the type {fmt[idx]!r}"
+                )
 
             parsed_settings[idx] = item_settings
         transform_settings = parsed_settings
-
-        for t in fmt:
-            if t not in ALLOWED_TYPES:
-                raise TypeError
 
         # The content outside of the image is lost, so the bounding boxes are clipped to it after every transform
         data = tuple(
@@ -147,9 +186,9 @@ class DataContainer(object):
         if fill is None:
             return None
         if not isinstance(fill, numbers.Real) or isinstance(fill, (bool, np.bool_)):
-            raise TypeError("Fill value must be a number!")
+            raise TypeError(f"DataContainer: fill must be a number or None, got {fill!r}")
         if not np.isfinite(fill):
-            raise ValueError("Fill value must be finite!")
+            raise ValueError(f"DataContainer: fill must be finite, got {fill!r}")
         return fill
 
     def validate(self):
@@ -158,14 +197,26 @@ class DataContainer(object):
         # Let's make sure that all the objects have the same coordinate frame
         data = self
         for obj, t, settings in data:
-            if t == "D":
-                if not isinstance(obj, np.ndarray) or not np.issubdtype(obj.dtype, np.floating):
-                    raise TypeError("Distance maps must be floating point numpy arrays!")
+            if t in _ARRAY_ITEMS:
+                name = _ARRAY_ITEMS[t]
+                if not isinstance(obj, np.ndarray):
+                    raise TypeError(f"DataContainer: {name} must be a numpy.ndarray, got {type(obj).__name__}")
+                if t == "I" and obj.dtype not in ALLOWED_IMAGE_DTYPES:
+                    raise TypeError(
+                        f"DataContainer: {name} must have one of the dtypes {_IMAGE_DTYPE_NAMES}, got {obj.dtype.name}"
+                    )
+                if t == "D" and not np.issubdtype(obj.dtype, np.floating):
+                    raise TypeError(
+                        f"DataContainer: {name} must be a floating point numpy.ndarray, got {obj.dtype.name}"
+                    )
                 if obj.ndim not in (2, 3):
-                    raise ValueError("Distance maps must be HxW or HxWxC arrays!")
+                    raise ValueError(
+                        f"DataContainer: {name} must be an HxW or HxWxC array, got {obj.ndim} dimensions "
+                        f"(shape {obj.shape})"
+                    )
 
             if t == "B" and not isinstance(obj, BoundingBoxes):
-                raise TypeError("Bounding boxes must be stored in a BoundingBoxes object!")
+                raise TypeError(f"DataContainer: bboxes must be a BoundingBoxes object, got {type(obj).__name__}")
 
             if t in ("M", "I", "D"):
                 h = obj.shape[0]
@@ -180,13 +231,19 @@ class DataContainer(object):
                 prev_h = h
             else:
                 if prev_h != h:
-                    raise ValueError("Coordinate frames within DataContainer do not match (height)!")
+                    raise ValueError(
+                        f"DataContainer: all the items must have the same height, got {prev_h} and {h} "
+                        f"(the item of the type {t!r})"
+                    )
 
             if prev_w is None:
                 prev_w = w
             else:
                 if prev_w != w:
-                    raise ValueError("Coordinate frames within DataContainer do not match (width)!")
+                    raise ValueError(
+                        f"DataContainer: all the items must have the same width, got {prev_w} and {w} "
+                        f"(the item of the type {t!r})"
+                    )
 
         return prev_h, prev_w
 
@@ -278,6 +335,16 @@ class DataContainer(object):
         out : sld.DataContainer
             Newly instantiated data container object
         """
+        if not isinstance(data, dict):
+            raise TypeError(f"DataContainer.from_dict: data must be a dict, got {type(data).__name__}")
+        unknown = [key for key in data if key not in _DICT_KEYS]
+        if unknown:
+            raise ValueError(
+                f"DataContainer.from_dict: the keys of data must be among {list(_DICT_KEYS)}, got {unknown}"
+            )
+        if not data:
+            raise ValueError(f"DataContainer.from_dict: data must have at least one of the keys {list(_DICT_KEYS)}")
+
         dc_content = []
         dc_format = []
         if "image" in data:
@@ -322,17 +389,23 @@ class DataContainer(object):
     def wrap_mean_std(self, img, mean, std):
         if not isinstance(mean, (tuple, list, np.ndarray, torch.FloatTensor)):
             raise TypeError(
-                f"Unknown type ({type(mean)}) of mean vector! " f"Expected tuple, list, np.ndarray or torch.FloatTensor"
+                f"DataContainer.wrap_mean_std: mean must be a tuple, list, np.ndarray or torch.FloatTensor, "
+                f"got {type(mean).__name__}"
             )
 
         if not isinstance(std, (tuple, list, np.ndarray, torch.FloatTensor)):
             raise TypeError(
-                f"Unknown type ({type(std)}) of std vector! " f"Expected tuple, list, np.ndarray or torch.FloatTensor"
+                f"DataContainer.wrap_mean_std: std must be a tuple, list, np.ndarray or torch.FloatTensor, "
+                f"got {type(std).__name__}"
             )
         if len(mean) != img.size(0):
-            raise ValueError("Size of the mean vector does not match the number of channels")
+            raise ValueError(
+                f"DataContainer.wrap_mean_std: mean must have {img.size(0)} values (one per channel), got {len(mean)}"
+            )
         if len(std) != img.size(0):
-            raise ValueError("Size of the std vector does not match the number of channels")
+            raise ValueError(
+                f"DataContainer.wrap_mean_std: std must have {img.size(0)} values (one per channel), got {len(std)}"
+            )
 
         if isinstance(mean, (list, tuple)):
             mean = torch.tensor(mean).view(img.size(0), 1, 1).float()

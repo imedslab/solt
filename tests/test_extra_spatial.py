@@ -85,7 +85,8 @@ def test_image_of_a_type_which_opencv_cannot_process_is_rejected(name, dtype):
 @pytest.mark.parametrize("name", ["flip_horizontal", "flip_vertical", "flip_both", "crop"])
 @pytest.mark.parametrize("dtype", [bool, np.int64, np.uint32, np.float16])
 def test_images_of_any_type_are_flipped_and_cropped_exactly(name, dtype):
-    img = (_values(5, np.float32) > 5).astype(dtype)
+    # Images have a limited set of dtypes (see ALLOWED_IMAGE_DTYPES), masks can have any numeric one
+    img = (_values(5, np.float32) > 5).astype(np.float16)
     mask = _values(5, np.float32).astype(dtype)
 
     res = _apply(name, {"image": img, "mask": mask})

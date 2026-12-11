@@ -34,17 +34,17 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
         if p is None:
             p = 0.5
         if not 0 <= p <= 1:
-            raise ValueError("Probability must be between 0 and 1!")
+            raise ValueError(f"{type(self).__name__}: p must be between 0 and 1, got {p!r}")
 
         self.p = _to_builtin(p)
         if data_indices is not None and not isinstance(data_indices, tuple):
-            raise TypeError("Data indices must be a tuple!")
+            raise TypeError(f"{type(self).__name__}: data_indices must be a tuple or None, got {data_indices!r}")
         if isinstance(data_indices, tuple):
             for el in data_indices:
                 if not isinstance(el, (int, np.integer)):
-                    raise TypeError("Data indices must be integers!")
+                    raise TypeError(f"{type(self).__name__}: data_indices must contain integers, got {el!r}")
                 if el < 0:
-                    raise ValueError("Data indices must be >= 0!")
+                    raise ValueError(f"{type(self).__name__}: data_indices must be >= 0, got {el!r}")
             data_indices = tuple(int(el) for el in data_indices)
 
         self.data_indices = data_indices
@@ -112,7 +112,8 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
         """
         if self.data_indices is not None and any(i >= len(data) for i in self.data_indices):
             raise ValueError(
-                f"Data indices {self.data_indices} are out of range for a data container with {len(data)} items!"
+                f"{type(self).__name__}: data_indices must be smaller than the number of items in the data container "
+                f"({len(data)}), got {self.data_indices}"
             )
         if self._creates_padding():
             BaseTransform._check_reflective_padding(data)
@@ -166,7 +167,10 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
             return
         for _, t, settings in data:
             if t in ("I", "M", "D") and settings["padding"] == ("r", "strict"):
-                raise ValueError("Cannot apply transform to keypoints or bounding boxes with reflective padding!")
+                raise ValueError(
+                    "Cannot apply transform to keypoints or bounding boxes with reflective padding! "
+                    f"The padding of the item must be 'z', got {settings['padding'][0]!r}"
+                )
 
     @staticmethod
     def wrap_data(data):
@@ -175,7 +179,7 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
         elif isinstance(data, dict):
             data = DataContainer.from_dict(data)
         elif not isinstance(data, DataContainer):
-            raise TypeError("Unknown data type!")
+            raise TypeError(f"data must be a DataContainer, dict or numpy.ndarray, got {type(data).__name__}")
         return data
 
     def __call__(
