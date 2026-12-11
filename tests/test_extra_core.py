@@ -53,3 +53,17 @@ def test_data_indices_which_are_numpy_integers_are_stored_as_python_integers():
 
 def test_boolean_data_indices_are_still_accepted_as_integers():
     assert slt.Flip(data_indices=(True,)).data_indices == (True,)
+
+
+def test_selective_stream_rejects_a_non_integer_number_of_transforms():
+    with pytest.raises(TypeError):
+        slc.SelectiveStream([slt.Flip(p=1)], n=2.5)
+
+
+def test_cutout_accepts_a_range_of_sizes_as_a_list():
+    assert slt.CutOut(cutout_size=[2, 4]).cutout_size == (2, 4)
+    assert slt.GridMask(d_range=[4, 6]).d_range == (4, 6)
+
+
+def test_cutout_accepts_lists_as_ranges_of_the_sides():
+    assert slt.CutOut(cutout_size=([2, 4], 3)).cutout_size == ((2, 4), 3)

@@ -92,8 +92,6 @@ class CutOut(ImageTransform):
     @staticmethod
     def _validate_size(size):
         """Validates the width or the height of a cutout: a number or a range (min, max) of numbers."""
-        if isinstance(size, list):
-            size = tuple(size)
         if isinstance(size, tuple):
             if len(size) != 2:
                 raise ValueError("Range of a cutout size must be (min, max)!")
