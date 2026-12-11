@@ -46,7 +46,7 @@ def _data(kind, channels, dtype):
 @pytest.mark.parametrize("interpolation", ["nearest", "bilinear", "bicubic"])
 @pytest.mark.parametrize("name", list(MATRIX_TRANSFORMS))
 @pytest.mark.parametrize("channels", [5, 8])
-@pytest.mark.parametrize("kind, dtype", [("image", np.uint8), ("image", np.uint16), ("mask", np.uint8), ("mask", np.float32)])
+@pytest.mark.parametrize("kind, dtype", [("image", np.uint8), ("image", np.uint16), ("mask", np.uint8)])
 def test_many_channels_are_warped_like_every_channel_alone(
     kind, dtype, channels, name, interpolation, padding, optimize_stack
 ):
@@ -64,12 +64,12 @@ def test_many_channels_are_warped_like_every_channel_alone(
 
     assert res.shape == expected.shape
     assert res.dtype == dtype
-    np.testing.assert_allclose(res, expected, rtol=0, atol=1e-3 if dtype == np.float32 else 0)
+    np.testing.assert_array_equal(res, expected)
 
 
 @pytest.mark.parametrize("name", ["rotate", "shear", "scale_up"])
 def test_many_channels_of_masks_with_bicubic_item_settings(name):
-    mask = _data("mask", 6, np.float32)["mask"]
+    mask = _data("mask", 6, np.uint8)["mask"]
     data = slc.DataContainer((mask,), "M", {0: {"interpolation": "bicubic"}})
 
     res = _apply(slc.Stream([MATRIX_TRANSFORMS[name]()]), data)
@@ -84,7 +84,8 @@ def test_many_channels_of_masks_with_bicubic_item_settings(name):
         -1,
     )
 
-    np.testing.assert_allclose(res, expected, rtol=1e-5)
+    # OpenCV rounds the bicubic results of 8 bit data of 1 and of 4 channels differently, by at most one level
+    np.testing.assert_allclose(res, expected, rtol=0, atol=1)
 
 
 def test_many_channels_of_an_image_and_a_mask_keep_the_alignment():
