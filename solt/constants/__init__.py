@@ -3,11 +3,11 @@ Constants module
 
 .. data:: ALLOWED_BLURS
 
-    Defines the blur modes. Can be ``'g'`` - gaussian or ``'m'`` - median.
+    Defines the blur modes. Can be ``'g'`` - gaussian, ``'m'`` - median or ``'mo'`` - motion blur.
 
 .. data:: ALLOWED_TYPES
 
-    Defines the allowed types to be stored in a DataCantainer. Can be
+    Defines the allowed types to be stored in a DataContainer. Can be
     ``'I'`` - image, ``'M'`` - mask, ``'D'`` - distance map (e.g. signed distance field),
     ``'L'`` - labels, ``'P'`` - Keypoints, ``'B'`` - bounding boxes. Images have 1 or 3 channels, and a
     distance map has exactly one channel (use several ``'D'`` items for several labels).
@@ -24,11 +24,12 @@ Constants module
 
 .. data:: ALLOWED_PADDINGS
 
-    Defines the allowed crops. Can be ``'z'`` - zero padding or ``'r'`` - reflective padding.
+    Defines the allowed paddings. Can be ``'z'`` - zero padding or ``'r'`` - reflective padding.
 
 .. data:: ALLOWED_INTERPOLATIONS
 
-    Defines the allowed interpolation modes. Can be ``'bilinear'``, ``'nearest'`` or ``'bicubic'``.
+    Defines the allowed interpolation modes. Can be ``'bilinear'``, ``'nearest'``, ``'bicubic'``,
+    ``'area'`` or ``'lanczos'``.
 
 .. data:: DTYPES_MAX
 
@@ -37,6 +38,10 @@ Constants module
 .. data:: ALLOWED_COLOR_CONVERSIONS
 
     Defines the allowed color conversion modes. Can be ``'gs2rgb'``, ``'rgb2gs'`` or ``'none'``.
+
+.. data:: ALLOWED_GRIDMASK_MODES
+
+    Defines the modes of ``GridMask``: ``'crop'``, ``'reverse'``, ``'reserve'`` or ``'none'``.
 
 
 """

@@ -185,9 +185,9 @@ def test_utils_messages():
     with pytest.raises(ValueError) as e:
         validate_parameter(("a", "bad"), {"a"}, "a")
     _check(e, "'bad'", "inherit", "strict")
-    with pytest.raises(NotImplementedError) as e:
+    with pytest.raises(TypeError) as e:
         validate_parameter(5, {"a"}, "a")
-    _check(e, "int")
+    _check(e, "int", "5")
     with pytest.raises(TypeError) as e:
         validate_numeric_range_parameter((1, 2), 5)
     _check(e, "default")

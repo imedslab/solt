@@ -2,6 +2,7 @@ from functools import wraps
 import json
 import math
 import numbers
+import os
 import yaml
 import inspect
 
@@ -11,13 +12,24 @@ from scipy import ndimage
 
 
 class Serializable(object):
+    """
+    Base class of the objects, which can be serialized and deserialized: transforms and streams.
+
+    A class is added to the registry, when it defines its own ``serializable_name`` in the class body. Two different
+    classes must not have the same name (``ValueError``), so that a class cannot silently replace a built-in one.
+
+    A subclass, which does not define its own ``serializable_name``, inherits the one of its parent. It is not added
+    to the registry, so it is serialized under the name of the parent, and ``from_dict``, ``from_json`` and
+    ``from_yaml`` restore the parent class (``solt.transforms.Flip`` for ``class MyFlip(Flip)``), not the subclass.
+    Give the subclass its own ``serializable_name`` to get it back.
+    """
+
     registry = {}
     serializable_name = None
     """How the class should be stored in the registry. If ``None`` (default), the transform is not added."""
 
     def __init__(self):
-        if self.serializable_name is not None:
-            self.registry[self.serializable_name] = self.__class__
+        pass
 
     def to_dict(self):
         """
@@ -27,7 +39,7 @@ class Serializable(object):
         Returns
         -------
         out : dict
-            OrderedDict, ready for json serialization. NumPy numbers and arrays are converted to the built-in types.
+            A dict, ready for json serialization. NumPy numbers and arrays are converted to the built-in types.
 
         """
 
@@ -91,9 +103,21 @@ class Serializable(object):
 
     def __init_subclass__(cls, **kwargs):
         super(Serializable, cls).__init_subclass__(**kwargs)
-        if hasattr(cls, "serializable_name"):
-            if cls.serializable_name is not None:
-                cls.registry[f"{cls.serializable_name}"] = cls
+        # Only the classes, which define their own name, are registered: a subclass without it would replace its parent
+        name = cls.__dict__.get("serializable_name")
+        if name is None:
+            return
+        registered = cls.registry.get(name)
+        # The same class defined again, e.g. when a module is reloaded, replaces the old one
+        if registered is not None and (registered.__module__, registered.__qualname__) != (
+            cls.__module__,
+            cls.__qualname__,
+        ):
+            raise ValueError(
+                f"{cls.__qualname__}: serializable_name must be unique, got {name!r}, "
+                f"which is used by {registered.__module__}.{registered.__qualname__}"
+            )
+        cls.registry[name] = cls
 
 
 def _to_builtin(value):
@@ -126,9 +150,13 @@ def from_dict(transforms):
         raise ValueError(f"from_dict: transforms must be a dict with one key, got {list(transforms)}")
     ((t, kwargs),) = transforms.items()
 
+    if not isinstance(kwargs, dict):
+        raise TypeError(f"from_dict: the arguments of {t!r} must be a dict, got {kwargs!r}")
     # The arguments are collected in a new dict, so that the given one stays unchanged and can be loaded again
     kwargs = dict(kwargs)
     if "transforms" in kwargs:
+        if not isinstance(kwargs["transforms"], (list, tuple)):
+            raise TypeError(f"from_dict: transforms of {t!r} must be a list, got {kwargs['transforms']!r}")
         kwargs["transforms"] = [from_dict(x) for x in kwargs["transforms"]]
     if "affine_transforms" in kwargs:
         kwargs["affine_transforms"] = from_dict(kwargs["affine_transforms"])
@@ -149,7 +177,10 @@ def from_json(s):
     Parameters
     ----------
     s : str or pathlib.Path
-        Json string or path. Path can be stored as a string or as a pathlib object.
+        Json string or path to a file. The path can be stored as a string or as a pathlib object. A path, which ends
+        with ``.json``, is always read as a file (a missing one raises ``FileNotFoundError``). Any other string is
+        read as a file if such a file exists, and parsed as JSON otherwise. If it is neither, ``ValueError`` is
+        raised.
 
     Returns
     -------
@@ -158,14 +189,19 @@ def from_json(s):
 
     """
 
-    d = None
     s = str(s)
 
-    if s.endswith(".json"):
+    if s.endswith(".json") or os.path.isfile(s):
         with open(s, "r") as f:
             d = json.load(f)
     else:
-        d = json.loads(s)
+        try:
+            d = json.loads(s)
+        except json.JSONDecodeError as e:
+            shown = s if len(s) <= 100 else s[:40] + "..." + s[-40:]
+            raise ValueError(
+                f"from_json: s must be a valid JSON string or a path to an existing file, got {shown!r} ({e})"
+            ) from None
 
     return from_dict(d)
 
@@ -447,9 +483,9 @@ def validate_parameter(parameter, allowed_modes, default_value, basic_type=str, 
                 f"validate_parameter: the second element of {name} must be 'inherit' or 'strict', got {parameter[1]!r}"
             )
     elif heritable:
-        raise NotImplementedError(
+        raise TypeError(
             f"validate_parameter: {name} must be of type {basic_type.__name__} or a tuple (value, 'inherit' or "
-            f"'strict'), got {type(parameter).__name__}"
+            f"'strict'), got {parameter!r} ({type(parameter).__name__})"
         )
     else:
         if not isinstance(parameter, basic_type):
@@ -503,6 +539,11 @@ def validate_numeric_range_parameter(parameter, default_val, min_val=None, max_v
 
     if not all(isinstance(x, (int, float, np.integer, np.floating)) for x in parameter):
         raise TypeError(f"validate_numeric_range_parameter: {name} must contain only numbers, got {parameter!r}")
+
+    if not all(math.isfinite(x) for x in parameter):
+        raise ValueError(
+            f"validate_numeric_range_parameter: {name} must contain only finite numbers, got {parameter!r}"
+        )
 
     if parameter[0] > parameter[1]:
         raise ValueError(f"validate_numeric_range_parameter: {name} must be sorted (min <= max), got {parameter!r}")

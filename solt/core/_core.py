@@ -1,12 +1,14 @@
+import collections.abc
 import copy
 import numbers
 import random
 
 import numpy as np
 
-from solt.utils import Serializable
+from solt.constants import ALLOWED_INTERPOLATIONS, ALLOWED_PADDINGS
+from solt.utils import Serializable, validate_parameter
+from solt.utils._utils import _to_builtin
 
-from ._annotations import BoundingBoxes
 from ._base_transforms import BaseTransform
 from ._data import DataContainer
 from ._matrix_transform import MatrixTransform
@@ -47,7 +49,8 @@ class Stream(Serializable):
         in the constructor of that transform.
     optimize_stack : bool
         Whether to run transforms stack optimization. It can only be useful if many matrix transformations are
-        in a row.
+        in a row. Every transform in the stream must then be a ``MatrixTransform`` (otherwise ``TypeError`` is raised
+        at the call), nested streams and other transforms are not supported.
     ignore_fast_mode : bool
         Whether to ignore the fast mode. This option enables full geometric transforms. It always overrides the
         setting of the matrix transforms, including the ones in nested streams. Data with keypoints uses the full
@@ -69,6 +72,22 @@ class Stream(Serializable):
 
     Notes
     -----
+    **One transform object must belong to one stream.** A stream sets its ``interpolation``, ``padding`` and
+    ``ignore_fast_mode`` on the transform objects it contains, i.e. it modifies the objects of the caller (it does not
+    copy them). If the same object is put into several streams, it gets the settings of the last stream created or
+    reset, which the other streams then apply as well, while their own ``interpolation`` and ``padding`` attributes
+    (and ``to_dict``) still show their own values. Create separate transform objects, or use ``copy.deepcopy``.
+
+    **Output.** The tensors of ``to_torch`` (the default result of a stream) have the dtype ``float32`` for masks and
+    distance maps, so integer ids above ``2**24`` are rounded, and ``uint64`` values above ``2**63`` turn negative.
+    ``data_indices`` of a transform index the items of the data container (all the types, in the order of its
+    format), not only the images: for ``'MII'``, ``data_indices=(1,)`` selects the first image.
+
+    **Reproducibility with the PyTorch DataLoader.** With ``num_workers > 0``, seed both ``random`` and
+    ``torch.manual_seed`` (the workers derive their seeds from them), e.g. with ``worker_init_fn``, to get the same
+    augmentations in every run. On macOS, OpenCV 5 crashes (segfaults) in forked child processes, if the parent has
+    already used OpenCV: use the ``spawn`` start method (``multiprocessing_context="spawn"``).
+
     ``DataContainer`` clips the bounding boxes to the image after every transform, and tracks the unclipped ones.
     At the end, the stream drops the boxes, which exceed ``max_bbox_area_loss`` or ``max_bbox_outside``, and the boxes
     fully outside of the image, also if both checks are disabled. Nested streams leave this to the outermost one.
@@ -100,14 +119,15 @@ class Stream(Serializable):
     ):
         super(Stream, self).__init__()
 
-        if transforms is None:
-            transforms = []
+        transforms = Stream._validate_transforms(transforms)
+        for name, value in (
+            ("optimize_stack", optimize_stack),
+            ("ignore_fast_mode", ignore_fast_mode),
+            ("shuffle", shuffle),
+            ("in_place", in_place),
+        ):
+            Stream._validate_bool(value, name)
 
-        for trf in transforms:
-            if not isinstance(trf, BaseTransform) and not isinstance(trf, Stream):
-                raise TypeError(
-                    "Stream: transforms must contain BaseTransform or Stream objects, " f"got {type(trf).__name__}"
-                )
         self.shuffle = shuffle
         self.in_place = in_place
         self.max_bbox_area_loss = Stream._validate_fraction(max_bbox_area_loss, "max_bbox_area_loss")
@@ -134,7 +154,7 @@ class Stream(Serializable):
 
         """
         if not isinstance(value, bool):
-            raise TypeError(f"Stream.reset_ignore_fast_mode: value must be a bool, got {type(value).__name__}")
+            raise TypeError(f"Stream.reset_ignore_fast_mode: value must be a bool, got {value!r}")
         self.ignore_fast_mode = value
         for trf in self.transforms:
             if isinstance(trf, MatrixTransform):
@@ -158,6 +178,7 @@ class Stream(Serializable):
         """
         if value is None:
             return
+        validate_parameter(value, ALLOWED_INTERPOLATIONS, "bilinear", heritable=False, name="interpolation")
         self.interpolation = value
         for trf in self.transforms:
             if self.interpolation is not None and hasattr(trf, "interpolation"):
@@ -183,6 +204,7 @@ class Stream(Serializable):
         """
         if value is None:
             return
+        validate_parameter(value, ALLOWED_PADDINGS, "z", heritable=False, name="padding")
         self.padding = value
         for trf in self.transforms:
             if self.padding is not None and hasattr(trf, "padding"):
@@ -213,7 +235,7 @@ class Stream(Serializable):
             Whether to convert the result into a torch tensors. By default, it is false for transforms and
             true for the streams.
         as_dict : bool
-            Whether to pool the results into a dict. See ``solt.core.DataContainer.to_dict`` for details
+            Whether to pool the results into a dict. See ``solt.core.DataContainer.to_torch`` for details
         scale_keypoints : bool
             Whether to scale the keypoints into 0-1 range
         normalize : bool
@@ -222,7 +244,7 @@ class Stream(Serializable):
         mean : None or tuple of float or np.ndarray or torch.FloatTensor
             Mean to subtract for the converted tensor
         std : None or tuple of float or np.ndarray or torch.FloatTensor
-            Mean to subtract for the converted tensor
+            Std to divide by for the converted tensor
 
         Returns
         -------
@@ -290,6 +312,26 @@ class Stream(Serializable):
         return transforms_stack
 
     @staticmethod
+    def _validate_transforms(transforms):
+        if transforms is None:
+            return []
+        if isinstance(transforms, (str, bytes)) or not isinstance(transforms, collections.abc.Iterable):
+            raise TypeError(f"Stream: transforms must be a list or None, got {transforms!r}")
+        # A generator can be iterated only once
+        transforms = list(transforms)
+        for trf in transforms:
+            if not isinstance(trf, BaseTransform) and not isinstance(trf, Stream):
+                raise TypeError(
+                    "Stream: transforms must contain BaseTransform or Stream objects, " f"got {type(trf).__name__}"
+                )
+        return transforms
+
+    @staticmethod
+    def _validate_bool(value, name):
+        if not isinstance(value, bool):
+            raise TypeError(f"Stream: {name} must be a bool, got {value!r}")
+
+    @staticmethod
     def _validate_fraction(value, name):
         if value is None:
             return None
@@ -334,38 +376,7 @@ class Stream(Serializable):
             Data container with the clipped and filtered bounding boxes.
 
         """
-        items = []
-        bboxes_before = iter(bboxes_before)
-        for item, t, _ in data:
-            if t == "B":
-                item = self._filter_bboxes(next(bboxes_before), item)
-            items.append(item)
-        return DataContainer(tuple(items), data.data_format, data.transform_settings)
-
-    def _filter_bboxes(self, before, after):
-        # DataContainer clips the boxes after every transform, the unclipped ones show, how much is outside
-        clipped, unclipped = after.data, after.unclipped
-        areas, clipped_areas = after.unclipped_areas(), after.areas()
-
-        # Boxes, whose content has left the image, are always dropped. A box without area is outside, if it was moved
-        lost = (clipped_areas == 0) & ((areas > 0) | np.any(clipped != unclipped, axis=1))
-        keep = ~lost
-        if self.max_bbox_area_loss is not None:
-            # Shares of the image area, so that resizing the whole image does not change them
-            share_before = before.areas() / (before.height * before.width)
-            share_after = clipped_areas / (after.height * after.width)
-            keep &= share_after >= (1 - self.max_bbox_area_loss) * share_before
-        if self.max_bbox_outside is not None:
-            # Boxes without an area are outside if clipping moves them
-            outside = np.where(
-                areas > 0,
-                1 - clipped_areas / np.where(areas > 0, areas, 1),
-                np.any(clipped != unclipped, axis=1).astype(float),
-            )
-            keep &= outside <= self.max_bbox_outside
-
-        labels = None if after.labels is None else after.labels[keep]
-        return BoundingBoxes(clipped[keep], after.height, after.width, labels=labels)
+        return data.filter_bboxes(bboxes_before, self.max_bbox_area_loss, self.max_bbox_outside)
 
     def wrap_data(self, data):
         """
@@ -397,7 +408,7 @@ class Stream(Serializable):
         transforms : list
             List of transformations to execute
         data : DataContainer or dict
-            Data to be augmented. See ``solt.data.DataContainer.from_dict``
+            Data to be augmented. See ``solt.core.DataContainer.from_dict``
             to check how a conversion from dict is done.
         optimize_stack : bool
             Whether to execute augmentations stack optimization.
@@ -489,8 +500,7 @@ class SelectiveStream(Stream):
             max_bbox_area_loss=max_bbox_area_loss,
             max_bbox_outside=max_bbox_outside,
         )
-        if transforms is None:
-            transforms = []
+        transforms = self.transforms
         if isinstance(n, (tuple, list)):
             n = tuple(n)
             if len(n) == 0:
@@ -498,7 +508,7 @@ class SelectiveStream(Stream):
             if not all(isinstance(x, numbers.Integral) and not isinstance(x, bool) for x in n):
                 raise TypeError(f"SelectiveStream: n must contain only ints, got {n!r}")
             n = tuple(int(x) for x in n)
-        elif not isinstance(n, numbers.Integral):
+        elif not isinstance(n, numbers.Integral) or isinstance(n, bool):
             raise TypeError(f"SelectiveStream: n must be an int or a tuple of ints, got {n!r}")
         else:
             n = int(n)
@@ -506,14 +516,38 @@ class SelectiveStream(Stream):
             raise ValueError(
                 f"SelectiveStream: n must be between 0 and the number of transforms ({len(transforms)}), got {n!r}"
             )
-        if probs is not None:
-            if len(probs) != len(transforms):
-                raise ValueError(
-                    f"SelectiveStream: probs must have one probability per transform ({len(transforms)}), "
-                    f"got {len(probs)}"
-                )
         self.n = n
-        self.probs = probs
+        self.probs = self._validate_probs(probs, transforms, n)
+
+    @staticmethod
+    def _validate_probs(probs, transforms, n):
+        if probs is None:
+            return None
+        if not isinstance(probs, (list, tuple, np.ndarray)) or (isinstance(probs, np.ndarray) and probs.ndim != 1):
+            raise TypeError(f"SelectiveStream: probs must be a list of numbers or None, got {probs!r}")
+        if len(probs) != len(transforms):
+            raise ValueError(
+                f"SelectiveStream: probs must have one probability per transform ({len(transforms)}), "
+                f"got {len(probs)}"
+            )
+        for x in probs:
+            if not isinstance(x, numbers.Real) or isinstance(x, bool):
+                raise TypeError(f"SelectiveStream: probs must contain only numbers, got {x!r}")
+        probs = [_to_builtin(x) for x in probs]
+        for x in probs:
+            if not np.isfinite(x):
+                raise ValueError(f"SelectiveStream: probs must be finite, got {x!r}")
+            if x < 0:
+                raise ValueError(f"SelectiveStream: probs must be non-negative, got {x!r}")
+        if sum(probs) <= 0:
+            raise ValueError(f"SelectiveStream: probs must have a positive sum, got {probs!r}")
+        non_zero = sum(x > 0 for x in probs)
+        if max(n if isinstance(n, tuple) else (n,)) > non_zero:
+            raise ValueError(
+                f"SelectiveStream: probs must have at least n non-zero probabilities, as the transforms are "
+                f"selected without repetition, got {probs!r} for n={n!r}"
+            )
+        return probs
 
     def _apply(self, data):
         """
@@ -537,7 +571,8 @@ class SelectiveStream(Stream):
             else:
                 n = self.n
 
-            trfs = random_state.choice(self.transforms, n, replace=False, p=self.probs)
+            probs = None if self.probs is None else np.asarray(self.probs, dtype=float) / sum(self.probs)
+            trfs = random_state.choice(self.transforms, n, replace=False, p=probs)
             if self.optimize_stack:
                 # The optimization fuses the transforms into the first one, so the selected ones are copied.
                 # exec_stream optimizes them, so this must happen only once.

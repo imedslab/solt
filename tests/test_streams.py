@@ -206,9 +206,9 @@ def test_matrix_transforms_use_cache_for_different_dc_items_raises_error(img_5x5
 
     with pytest.raises(ValueError):
         if pipeline:
-            ppl({"images": img_5x5, "mask": mask_3x4}, return_torch=False)
+            ppl({"image": img_5x5, "mask": mask_3x4}, return_torch=False)
         else:
-            ppl({"images": img_5x5, "mask": mask_3x4})
+            ppl({"image": img_5x5, "mask": mask_3x4})
 
 
 def test_image_mask_pipeline_to_torch(img_3x4, mask_3x4):

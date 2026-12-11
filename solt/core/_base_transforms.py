@@ -1,6 +1,7 @@
 """Base classes of the transforms."""
 
 import copy
+import numbers
 import random
 from abc import ABCMeta, abstractmethod
 
@@ -40,6 +41,8 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
 
         if p is None:
             p = 0.5
+        if not isinstance(p, numbers.Real) or isinstance(p, (bool, np.bool_)):
+            raise TypeError(f"{type(self).__name__}: p must be a number between 0 and 1 or None, got {p!r}")
         if not 0 <= p <= 1:
             raise ValueError(f"{type(self).__name__}: p must be between 0 and 1, got {p!r}")
 
@@ -210,10 +213,15 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
             ``I``.
         return_torch : bool
             Whether to convert the result into a torch tensors.
-            By default, it is `False` for transforms and ``True`` for the streams.
+            By default, it is `False` for transforms and ``True`` for the streams. With ``True``, the bounding boxes
+            are filtered like at the end of a ``Stream`` with its default limits (``max_bbox_area_loss=0.9`` and
+            ``max_bbox_outside=0.5``): the ones, which became too small or are mostly outside of the image, are
+            dropped together with their labels. With ``False``, the boxes are only clipped to the image, as they are
+            inside of a stream, where only the end of the call drops them. See ``Stream`` and
+            ``DataContainer.to_torch`` for the conversion (e.g. masks and distance maps become ``float32``).
         as_dict : bool
             Whether to pool the results into a dict.
-            See ``solt.core.DataContainer.to_dict`` for details
+            See ``solt.core.DataContainer.to_torch`` for details
         scale_keypoints : bool
             Whether to scale the keypoints into 0-1 range
         normalize : bool
@@ -232,6 +240,7 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
         """
 
         data = BaseTransform.wrap_data(data)
+        bboxes = [item for item, t, _ in data if t == "B"]
 
         self.reset_state()
         if self.use_transform():
@@ -241,6 +250,9 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
             res = data
 
         if return_torch:
+            if bboxes:
+                # The same as at the end of a stream, with its default limits
+                res = res.filter_bboxes(bboxes)
             return res.to_torch(
                 as_dict=as_dict,
                 scale_keypoints=scale_keypoints,
@@ -431,7 +443,7 @@ class PaddingPropertyHolder(object):
 
     def __init__(self, padding=None):
         super(PaddingPropertyHolder, self).__init__()
-        self.padding = validate_parameter(padding, ALLOWED_PADDINGS, "z")
+        self.padding = validate_parameter(padding, ALLOWED_PADDINGS, "z", name="padding")
 
 
 class InterpolationPropertyHolder(object):
@@ -449,4 +461,4 @@ class InterpolationPropertyHolder(object):
 
     def __init__(self, interpolation=None):
         super(InterpolationPropertyHolder, self).__init__()
-        self.interpolation = validate_parameter(interpolation, ALLOWED_INTERPOLATIONS, "bilinear")
+        self.interpolation = validate_parameter(interpolation, ALLOWED_INTERPOLATIONS, "bilinear", name="interpolation")

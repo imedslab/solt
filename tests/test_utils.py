@@ -17,7 +17,7 @@ def test_parameter_validation_range_default_value_not_tuple():
 
 
 def test_parameter_validation_raises_error_when_types_dont_match():
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(TypeError):
         slu.validate_parameter({1, 2}, 10, int)
 
 
