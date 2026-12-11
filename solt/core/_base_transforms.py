@@ -20,7 +20,7 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
     Parameters
     ----------
     p : float or None
-        Probability of executing this transform
+        Probability of executing this transform, between 0 and 1. If None, then ``p=0.5``.
     data_indices : tuple or None
         Indices where the transforms need to be applied
     """
@@ -30,6 +30,8 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
 
         if p is None:
             p = 0.5
+        if not 0 <= p <= 1:
+            raise ValueError("Probability must be between 0 and 1!")
 
         self.p = p
         if data_indices is not None and not isinstance(data_indices, tuple):

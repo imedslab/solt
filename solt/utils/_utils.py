@@ -27,7 +27,7 @@ class Serializable(object):
         Returns
         -------
         out : dict
-            OrderedDict, ready for json serialization.
+            OrderedDict, ready for json serialization. NumPy numbers and arrays are converted to the built-in types.
 
         """
 
@@ -39,9 +39,9 @@ class Serializable(object):
                 continue
             if hasattr(item[1], "to_dict") and isinstance(item[1], Serializable):
                 # This situation is only possible when we serialize the stream
-                d[item[0]] = {"stream": item[1].to_dict()}
+                d[item[0]] = {item[1].__class__.serializable_name: item[1].to_dict()}
             elif item[0] != "transforms":
-                d[item[0]] = item[1]
+                d[item[0]] = _to_builtin(item[1])
             elif isinstance(item[1], (tuple, list)) and item[0] == "transforms":
                 d[item[0]] = [{x.__class__.serializable_name: x.to_dict()} for x in item[1]]
 
@@ -60,7 +60,7 @@ class Serializable(object):
         out : str
             Serialized object
         """
-        res = yaml.safe_dump({"stream": self.to_dict()})
+        res = yaml.safe_dump({self.__class__.serializable_name: self.to_dict()})
         if filename is not None:
             with open(filename, "w") as f:
                 f.write(res)
@@ -82,7 +82,7 @@ class Serializable(object):
             Serialized object
 
         """
-        res = json.dumps({"stream": self.to_dict()}, indent=4)
+        res = json.dumps({self.__class__.serializable_name: self.to_dict()}, indent=4)
         if filename is not None:
             with open(filename, "w") as f:
                 f.write(res)
@@ -96,9 +96,17 @@ class Serializable(object):
                 cls.registry[f"{cls.serializable_name}"] = cls
 
 
+def _to_builtin(value):
+    """Converts NumPy numbers and arrays, also within lists and tuples, to the built-in types."""
+    if isinstance(value, (np.generic, np.ndarray)):
+        return value.tolist()
+    if isinstance(value, (list, tuple)):
+        return type(value)(_to_builtin(x) for x in value)
+    return value
+
+
 def from_dict(transforms):
-    """Deserializes the transformations stored in a dict.
-        Supports deserialization of Streams only.
+    """Deserializes a transform or a stream stored in a dict.
 
     Parameters
     ----------
@@ -107,8 +115,8 @@ def from_dict(transforms):
 
     Returns
     -------
-    out : solt.core.Stream
-        An instance of solt.core.Stream.
+    out : Serializable
+        An instance of the class, which is stored under the key of the dict, e.g. solt.core.Stream.
 
     """
 
@@ -124,6 +132,9 @@ def from_dict(transforms):
         kwargs["transforms"] = [from_dict(x) for x in kwargs["transforms"]]
     if "affine_transforms" in kwargs:
         kwargs["affine_transforms"] = from_dict(kwargs["affine_transforms"])
+    # JSON and YAML have no tuples, and the transforms do not accept a list here
+    if isinstance(kwargs.get("data_indices"), list):
+        kwargs["data_indices"] = tuple(kwargs["data_indices"])
     if t in Serializable.registry:
         cls = Serializable.registry[t]
     else:
@@ -396,7 +407,7 @@ def validate_numeric_range_parameter(parameter, default_val, min_val=None, max_v
     Parameters
     ----------
     parameter : tuple or None
-        The value of the parameter
+        The value of the parameter. Its values can be built-in or NumPy numbers.
     default_val : object
         Default value of the parameter if it is None.
     min_val: None or float or int
@@ -406,7 +417,7 @@ def validate_numeric_range_parameter(parameter, default_val, min_val=None, max_v
     Returns
     -------
     out : tuple
-        Parameter value, passed all the checks.
+        Parameter value, passed all the checks. NumPy numbers are converted to the built-in ones.
 
     """
 
@@ -428,8 +439,9 @@ def validate_numeric_range_parameter(parameter, default_val, min_val=None, max_v
     if parameter[0] > parameter[1]:
         raise ValueError
 
-    if not (isinstance(parameter[0], (int, float)) and isinstance(parameter[1], (int, float))):
+    if not all(isinstance(x, (int, float, np.integer, np.floating)) for x in parameter):
         raise TypeError("Incorrect type of the parameter!")
+    parameter = tuple(_to_builtin(x) for x in parameter)
 
     if min_val is not None:
         if parameter[0] < min_val or parameter[1] < min_val:
