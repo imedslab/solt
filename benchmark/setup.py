@@ -36,6 +36,6 @@ setup(
     python_requires=">=3.12",
     setup_requires=(),
     url="https://github.com/imedslab/solt",
-    version="0.2.2",
+    version="0.3.0",
     zip_safe=False,
 )
