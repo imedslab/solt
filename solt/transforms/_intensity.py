@@ -20,6 +20,13 @@ from ..utils import (
 _UINT16_SCALE = 257
 
 
+def _reject_non_finite(owner, name, value):
+    """Raises ``ValueError`` if a number, or a number within a tuple or a list, is NaN or infinite."""
+    for item in value if isinstance(value, (tuple, list)) else (value,):
+        if isinstance(item, numbers.Real) and not np.isfinite(item):
+            raise ValueError(f"{owner}: {name} must be finite, got {value!r}")
+
+
 def _linear_lut(shift, contrast=1.0, dtype=np.uint8):
     """Look-up table of the linear intensity change ``x * contrast + shift`` for all the intensities of ``dtype``."""
     max_value = np.iinfo(dtype).max
@@ -62,6 +69,7 @@ class GammaCorrection(ImageTransform):
 
     def __init__(self, p=0.5, gamma_range=0.1, data_indices=None):
         super(GammaCorrection, self).__init__(p=p, data_indices=data_indices)
+        _reject_non_finite("GammaCorrection", "gamma_range", gamma_range)
 
         if isinstance(gamma_range, (float, np.floating)):
             gamma_range = (1 - float(gamma_range), 1 + float(gamma_range))
@@ -73,7 +81,7 @@ class GammaCorrection(ImageTransform):
     def sample_transform(self, data):
         gamma = random.uniform(self.gamma_range[0], self.gamma_range[1])
         inv_gamma = 1.0 / gamma
-        lut = np.array([((i / 255.0) ** inv_gamma) * 255 for i in np.arange(0, 256)]).astype("uint8")
+        lut = np.rint((np.arange(0, 256) / 255.0) ** inv_gamma * 255).astype(np.uint8)
 
         self.state_dict = {"gamma": gamma, "LUT": lut}
 
@@ -116,6 +124,7 @@ class Contrast(ImageTransform):
     @staticmethod
     def parse_contrast_range(contrast_range):
         """Validates the contrast range. A float ``c`` becomes ``(1 - c, 1 + c)``."""
+        _reject_non_finite("Contrast", "contrast_range", contrast_range)
         if isinstance(contrast_range, (float, np.floating)):
             contrast_range = (1 - float(contrast_range), 1 + float(contrast_range))
         return validate_numeric_range_parameter(contrast_range, Contrast._default_range, 0)
@@ -159,6 +168,8 @@ class HSV(ImageTransform):
 
     def __init__(self, h_range=None, s_range=None, v_range=None, data_indices=None, p=0.5):
         super(HSV, self).__init__(p=p, data_indices=data_indices)
+        for name, value in (("h_range", h_range), ("s_range", s_range), ("v_range", v_range)):
+            _reject_non_finite("HSV", name, value)
         self.h_range = validate_numeric_range_parameter(h_range, self._default_range)
         self.s_range = validate_numeric_range_parameter(s_range, self._default_range)
         self.v_range = validate_numeric_range_parameter(v_range, self._default_range)
@@ -173,7 +184,7 @@ class HSV(ImageTransform):
     def _apply_img(self, img: np.ndarray, settings: dict):
         img = img.copy()
         dtype = img.dtype
-        if img.shape[-1] != 3:
+        if img.ndim != 3 or img.shape[-1] != 3:
             raise ValueError(f"HSV: the image must have 3 channels, got an image of shape {img.shape}")
 
         if dtype != np.uint8:
@@ -232,6 +243,7 @@ class Brightness(ImageTransform):
         """Validates the brightness range and whether it is relative to the mean intensity."""
         if not isinstance(relative, bool):
             raise TypeError(f"Brightness: relative must be bool, got {type(relative).__name__} {relative!r}")
+        _reject_non_finite("Brightness", "brightness_range", brightness_range)
         return validate_numeric_range_parameter(brightness_range, Brightness._default_range), relative
 
     @staticmethod
@@ -334,9 +346,13 @@ class IntensityRemap(ImageTransform):
 
     def __init__(self, kernel_size=9, data_indices=None, p=0.5):
         super(IntensityRemap, self).__init__(p=p, data_indices=data_indices)
-        if isinstance(kernel_size, numbers.Integral):
-            kernel_size = int(kernel_size)
-        self.kernel_size = kernel_size
+        if isinstance(kernel_size, bool) or not isinstance(kernel_size, numbers.Integral):
+            raise TypeError(
+                f"IntensityRemap: kernel_size must be an int, got {type(kernel_size).__name__} {kernel_size!r}"
+            )
+        if kernel_size < 1 or kernel_size % 2 == 0:
+            raise ValueError(f"IntensityRemap: kernel_size must be a positive odd int, got {kernel_size!r}")
+        self.kernel_size = int(kernel_size)
 
     def sample_transform(self, data):
         m = random.sample(range(256), k=256)
@@ -399,27 +415,16 @@ class CvtColor(ImageTransform):
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
+        # Images have 1 or 3 channels, which the data container ensures
         if self.mode == "none":
             return img
-        elif self.mode == "gs2rgb":
-            if len(img.shape) != 3:
-                raise ValueError(
-                    f"CvtColor: gs2rgb requires an image with a channel axis, got an image of shape {img.shape}"
-                )
-            if img.shape[-1] == 1:
-                return np.dstack((img, img, img))
-            elif img.shape[-1] == 3:
-                return img
-        elif self.mode == "rgb2gs":
-            if len(img.shape) != 3:
-                raise ValueError(
-                    f"CvtColor: rgb2gs requires an image with 1 or 3 channels, got an image of shape {img.shape}"
-                )
-            if img.shape[-1] == 1:
-                return img
-            elif img.shape[-1] == 3:
-                res = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
-                if not self.keep_dim:
-                    return res
-                return np.dstack((res, res, res))
-        raise ValueError(f"CvtColor: the image must have 1 or 3 channels, got an image of shape {img.shape}")
+        if img.ndim != 3:
+            raise ValueError(
+                f"CvtColor: {self.mode} requires an image with a channel axis, got an image of shape {img.shape}"
+            )
+        if self.mode == "gs2rgb":
+            return np.dstack((img, img, img)) if img.shape[-1] == 1 else img
+        if img.shape[-1] == 1:
+            return img
+        res = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+        return np.dstack((res, res, res)) if self.keep_dim else res

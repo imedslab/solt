@@ -51,9 +51,12 @@ class DataContainer(object):
     ----------
     data : tuple
         Data items stored in a tuple. Images, masks and distance maps must be ``numpy.ndarray`` objects. Images are
-        ``HxW`` or ``HxWxC`` arrays of the dtype ``uint8`` or ``uint16``
-        (``solt.constants.ALLOWED_IMAGE_DTYPES``), other dtypes (e.g. ``bool``, ``int16``, ``float32``)
-        raise ``TypeError``. Masks are ``HxW`` or ``HxWxC`` arrays of any numeric dtype.
+        ``HxW``, ``HxWx1`` or ``HxWx3`` arrays (1 or 3 channels, other numbers raise ``ValueError``) of the dtype
+        ``uint8`` or ``uint16`` (``solt.constants.ALLOWED_IMAGE_DTYPES``), other dtypes (e.g. ``bool``, ``int16``,
+        ``float32``) raise ``TypeError``. Masks are ``HxW`` or ``HxWxC`` arrays of any numeric dtype and any
+        number of channels. Distance maps are floating point ``HxW`` or ``HxWx1`` arrays, i.e. they have exactly
+        one channel: pass every label as a separate distance map (``'D'`` item).
+        The height and the width of every item (and of the frame of keypoints and boxes) must be at least 2 pixels.
     fmt : str
         Data format. Example: 'IMMM' - image and three masks. See ``solt.constants.ALLOWED_TYPES``.
     transform_settings : dict or None
@@ -214,6 +217,17 @@ class DataContainer(object):
                         f"DataContainer: {name} must be an HxW or HxWxC array, got {obj.ndim} dimensions "
                         f"(shape {obj.shape})"
                     )
+                channels = 1 if obj.ndim == 2 else obj.shape[2]
+                if t == "I" and channels not in (1, 3):
+                    raise ValueError(
+                        f"DataContainer: {name} must have 1 or 3 channels (HxW, HxWx1 or HxWx3), got {channels} "
+                        f"(shape {obj.shape})"
+                    )
+                if t == "D" and channels != 1:
+                    raise ValueError(
+                        f"DataContainer: {name} must have 1 channel (HxW or HxWx1), got {channels} "
+                        f"(shape {obj.shape}); pass every channel as a separate distance map ('D' item)"
+                    )
 
             if t == "B" and not isinstance(obj, BoundingBoxes):
                 raise TypeError(f"DataContainer: bboxes must be a BoundingBoxes object, got {type(obj).__name__}")
@@ -232,6 +246,12 @@ class DataContainer(object):
                 w = obj.width
             elif t == "L":
                 continue
+
+            if h < 2 or w < 2:
+                raise ValueError(
+                    f"DataContainer: the height and the width of the items must be at least 2 pixels, got {h}x{w} "
+                    f"(the item of the type {t!r}); images with a side of 1 pixel are not supported"
+                )
 
             if prev_h is None:
                 prev_h = h
@@ -449,8 +469,7 @@ class DataContainer(object):
             detection models of torchvision.
             The same applies to a singular case/
         scale_keypoints : bool
-            Whether to scale keypoints to 0-1 range. ``True`` by default. Along an image side of one pixel, the
-            coordinates become 0.
+            Whether to scale keypoints to 0-1 range. ``True`` by default.
         normalize : bool
             Whether to subtract the mean and divide by the std
         mean : None or tuple of float or np.ndarray or torch.FloatTensor
@@ -460,6 +479,8 @@ class DataContainer(object):
             Std to divide by. A 1-D tensor is treated like a tuple. If None, then the ImageNet std will be used.
             For 1-channel images, the average of the ImageNet std over the channels is used.
         """
+        # The transforms may produce a frame, which is not supported, e.g. an image with a side of one pixel
+        self.validate()
         res_dict = {
             "images": list(),
             "masks": list(),
@@ -505,12 +526,8 @@ class DataContainer(object):
                 # astype always copies, so the scaling below does not change the keypoints of the container
                 landmarks = torch.from_numpy(el.data.astype(np.float32))
                 if scale_keypoints:
-                    # Along a side of one pixel, all the coordinates are 0 (instead of a division by zero)
-                    for axis, size in enumerate((el.width, el.height)):
-                        if size > 1:
-                            landmarks[:, axis] /= size - 1
-                        else:
-                            landmarks[:, axis] = 0
+                    landmarks[:, 0] /= el.width - 1
+                    landmarks[:, 1] /= el.height - 1
                 res_dict["keypoints_array"].append(landmarks)
                 not_as_dict.append(landmarks)
             elif f == "B":

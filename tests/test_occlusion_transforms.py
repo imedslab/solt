@@ -326,7 +326,7 @@ def test_gridmask_mode_raises_error_when_wrong(mode):
         slt.GridMask(mode=mode)
 
 
-@pytest.mark.parametrize("n_channels", [1, 3, 5])
+@pytest.mark.parametrize("n_channels", [1, 3])
 def test_gridmask_applies_the_same_mask_to_every_channel(n_channels, gridmask_rotate, gridmask_inverse_mode):
     random.seed(3)
     img = np.random.randint(1, 255, (45, 61, n_channels), dtype=np.uint8)
@@ -375,3 +375,16 @@ def test_gridmask_does_not_change_masks_keypoints_distance_maps_boxes_and_labels
     np.testing.assert_array_equal(res[3].data, kpts.data)
     np.testing.assert_array_equal(res[4].data, [[10.0, 5.0, 30.0, 20.0]])
     assert res[5] == 1
+
+
+@pytest.mark.parametrize("angle", [0, 45, 90, 180, 270, 17, -30])
+@pytest.mark.parametrize("shape", [(n, n) for n in range(2, 41)] + [(7, 30), (30, 7), (12, 13), (40, 3)])
+def test_gridmask_with_ratio_1_keeps_everything_and_reverse_drops_everything(shape, angle):
+    img = np.full(shape + (1,), 7, dtype=np.uint8)
+    for d_range in [(1, 1), (3, 3), (10, 10), (1, 40)]:
+        for mode, expected in (("none", 7), ("reverse", 0)):
+            for seed in range(3):
+                random.seed(seed)
+                trf = slt.GridMask(d_range=d_range, ratio=1.0, rotate=(angle, angle), mode=mode, p=1)
+                res = trf(slc.DataContainer((img.copy(),), "I"), return_torch=False).data[0]
+                assert (res == expected).all(), (shape, angle, d_range, mode, seed)

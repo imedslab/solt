@@ -232,8 +232,7 @@ def distance_map_handler(method):
     It makes sure that the result has the same dtype and the same number of dimensions as the input:
 
     * ``float16`` distance maps are processed in ``float32``, since most of OpenCV does not support ``float16``.
-    * Distance maps with more than 4 channels are processed in groups of at most 4 channels, since some OpenCV
-      operations (e.g. bicubic interpolation or a constant fill value) only support up to 4 channels.
+    * A channel axis of size 1, which OpenCV drops, is restored.
 
     Parameters
     ----------
@@ -252,17 +251,9 @@ def distance_map_handler(method):
         if dtype == np.float16:
             dmap = dmap.astype(np.float32)
 
-        def apply(chunk):
-            res = method(self, chunk, settings)
-            if chunk.ndim == 3 and res.ndim == 2:
-                res = res[:, :, np.newaxis]
-            return res
-
-        if dmap.ndim == 3 and dmap.shape[2] > 4:
-            res = np.concatenate([apply(dmap[:, :, i : i + 4]) for i in range(0, dmap.shape[2], 4)], axis=2)
-        else:
-            res = apply(dmap)
-
+        res = method(self, dmap, settings)
+        if dmap.ndim == 3 and res.ndim == 2:
+            res = res[:, :, np.newaxis]
         return res.astype(dtype, copy=False)
 
     return wrapper
@@ -319,6 +310,10 @@ def mask_to_sdf(mask, max_distance=None, dtype=np.float32):
     The distances are in pixels: negative inside of the objects and positive outside. The pixels next to a boundary
     have the distance of 1 (or -1), i.e. the boundary (the zero level) lies half way between the inside and the
     outside pixels. The result can be augmented as a distance map (``'D'``) in a ``DataContainer``.
+
+    A distance map in a ``DataContainer`` has exactly one channel. For a multi-label mask ``HxWxC``, this function
+    returns ``HxWxC`` SDFs as a convenience, and it is up to the user to split them into ``C`` distance maps
+    (``result[:, :, c]``), each of which is passed as a separate ``'D'`` item.
 
     Parameters
     ----------
@@ -390,7 +385,7 @@ def distance_map_border(border_mode, settings):
         return border_mode, 0
     if settings["fill"] is None:
         return cv2.BORDER_REPLICATE, 0
-    # The same value for all (at most 4) channels
+    # A distance map has one channel, the other values are ignored by OpenCV
     return cv2.BORDER_CONSTANT, (float(settings["fill"]),) * 4
 
 

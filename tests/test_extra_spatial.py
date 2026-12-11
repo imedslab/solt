@@ -1,4 +1,4 @@
-"""Data types and numbers of channels of the images, masks and distance maps in the spatial transforms."""
+"""Data types and numbers of channels of the images (1 or 3), masks and distance maps (one) in the spatial transforms."""
 
 import random
 
@@ -48,7 +48,7 @@ def test_float16_mask_is_processed_like_the_float32_one(name, channels):
     np.testing.assert_allclose(res.astype(np.float32), expected, rtol=2e-3, atol=2e-3)
 
 
-@pytest.mark.parametrize("channels", [0, 1, 3, 5, 9])
+@pytest.mark.parametrize("channels", [0, 1])
 @pytest.mark.parametrize("name", list(TRANSFORMS))
 def test_float16_distance_map_is_processed_like_the_float32_one(name, channels):
     dmap = _values(channels, np.float16)
@@ -66,14 +66,14 @@ def test_float16_distance_map_is_processed_like_the_float32_one(name, channels):
 @pytest.mark.parametrize("dtype", [bool, np.int64, np.uint32, np.float16])
 def test_images_and_masks_of_any_type_are_flipped_and_cropped_exactly(name, dtype):
     # Images have a limited set of dtypes (see ALLOWED_IMAGE_DTYPES), masks can have any numeric one
-    img = _values(5, np.float32).astype(np.uint16)
+    img = _values(3, np.float32).astype(np.uint16)
     mask = _values(5, np.float32).astype(dtype)
 
     res = _apply(name, {"image": img, "mask": mask})
 
     for item, orig in zip(res, (img, mask)):
         assert item.dtype == orig.dtype
-        assert item.shape[2] == 5
+        assert item.shape[2] == orig.shape[2]
         assert item.size and set(np.unique(item)) <= set(np.unique(orig))
 
 
@@ -99,7 +99,38 @@ def test_bool_mask_stays_valid_after_resize_with_any_interpolation():
         assert res.shape == (20, 20, 1)
 
 
-def test_keep_ar_of_an_elongated_image_gives_sides_of_at_least_one_pixel():
+def test_keep_ar_of_an_elongated_image_gives_sides_of_at_least_two_pixels():
     res = slt.Resize(8, keep_ar=True, height_first=False)({"image": np.zeros((2, 200, 3), np.uint8)}).data[0]
 
-    assert res.shape == (1, 8, 3)
+    assert res.shape == (2, 8, 3)
+
+
+@pytest.mark.parametrize("channels", [2, 5, 6, 8, 10, 14])
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.float32])
+@pytest.mark.parametrize("interpolation", ["nearest", "bilinear", "bicubic", "area", "lanczos"])
+@pytest.mark.parametrize(
+    "name", ["resize_down", "resize_up", "resize_keep_ar", "random_resized_crop_down", "random_resized_crop_up"]
+)
+def test_resize_of_masks_with_many_channels_is_the_same_as_of_every_channel_alone(name, interpolation, dtype, channels):
+    # OpenCV fails to resize more than 4 channels by the area interpolation, when the data gets smaller
+    factories = {
+        "resize_down": lambda: slt.Resize((7, 9)),
+        "resize_up": lambda: slt.Resize((20, 25)),
+        "resize_keep_ar": lambda: slt.Resize(9, keep_ar=True),
+        "random_resized_crop_down": lambda: slt.RandomResizedCrop((7, 9), scale=(0.9, 1)),
+        "random_resized_crop_up": lambda: slt.RandomResizedCrop((20, 25), scale=(0.3, 0.5)),
+    }
+    mask = (np.random.RandomState(0).rand(SIZE, SIZE + 4, channels) * 100).astype(dtype)
+
+    def resize(m):
+        random.seed(3)
+        settings = {0: {"interpolation": (interpolation, "strict")}}
+        return factories[name]()(slc.DataContainer((m,), "M", settings)).data[0]
+
+    res = resize(mask)
+    expected = np.stack([resize(mask[:, :, c : c + 1].copy())[:, :, 0] for c in range(channels)], -1)
+
+    assert res.dtype == dtype and res.shape == expected.shape
+    # OpenCV rounds the results of 1 and of several channels differently, by two levels at most
+    atol = 1e-3 if dtype == np.float32 else 2
+    np.testing.assert_allclose(res.astype(float), expected.astype(float), rtol=0, atol=atol)

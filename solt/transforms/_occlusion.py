@@ -284,7 +284,7 @@ class GridMask(ImageTransform):
 
         if self.rotate:
             angle = random.randint(self.rotate[0], self.rotate[1])
-            rotation_matrix = cv2.getRotationMatrix2D((hh // 2, hh // 2), angle, 1)
+            rotation_matrix = cv2.getRotationMatrix2D(((hh - 1) / 2, (hh - 1) / 2), angle, 1)
             mask = cv2.warpAffine(mask, rotation_matrix, (hh, hh), flags=cv2.INTER_NEAREST)
 
         mask = mask[(hh - h) // 2 : (hh - h) // 2 + h, (hh - w) // 2 : (hh - w) // 2 + w]
@@ -297,11 +297,6 @@ class GridMask(ImageTransform):
     def _apply_img(self, img: np.ndarray, settings: dict):
         if not img.flags.writeable:
             img = img.copy()
-        if img.ndim == 2:
-            img *= self.state_dict["mask"]
-            return img
-
-        for k in range(img.shape[2]):
-            img[:, :, k] *= self.state_dict["mask"]
-
+        mask = self.state_dict["mask"]
+        img *= mask if img.ndim == 2 else mask[:, :, None]
         return img

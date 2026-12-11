@@ -284,3 +284,55 @@ def test_jpeg_transform(img_6x6_rgb, quality, different):
 def test_jpeg_quality_range_raises_error_when_wrong(quality):
     with pytest.raises(TypeError):
         slt.JPEGCompression(quality_range=quality, p=1)
+
+
+def _state_nbytes(trf):
+    return sum(v.nbytes for v in trf.state_dict.values() if isinstance(v, np.ndarray))
+
+
+def test_noise_does_not_keep_an_image_sized_array_in_its_state():
+    import pickle
+
+    img = np.zeros((64, 64, 3), dtype=np.uint8)
+    trf = slt.Noise(gain_range=(0.5, 0.5), p=1)
+    trf(slc.DataContainer((img,), "I"), return_torch=False)
+    assert _state_nbytes(trf) <= img.nbytes
+    assert len(pickle.dumps(trf)) < img.nbytes
+
+
+def test_noise_is_the_same_for_all_the_images_of_the_same_shape_in_one_call():
+    img = np.full((8, 8, 3), 50, dtype=np.uint8)
+    res = slt.Noise(gain_range=(0.5, 0.5), p=1)(slc.DataContainer((img.copy(), img.copy()), "II"), return_torch=False)
+    np.testing.assert_array_equal(res.data[0], res.data[1])
+    assert res.data[0].std() > 0
+
+
+def test_noise_supports_images_with_different_numbers_of_channels_in_one_call():
+    imgs = (np.full((8, 8, 1), 50, dtype=np.uint8), np.full((8, 8, 3), 50, dtype=np.uint8))
+    res = slt.Noise(gain_range=(0.5, 0.5), p=1)(slc.DataContainer(imgs, "II"), return_torch=False)
+    assert [r.shape for r in res.data] == [(8, 8, 1), (8, 8, 3)]
+
+
+def test_salt_and_pepper_state_is_small():
+    img = np.zeros((64, 64, 3), dtype=np.uint8)
+    trf = slt.SaltAndPepper(gain_range=(0.5, 0.5), p=1)
+    trf(slc.DataContainer((img,), "I"), return_torch=False)
+    assert _state_nbytes(trf) <= 2 * 64 * 64
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf")])
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda v: slt.Noise(gain_range=v),
+        lambda v: slt.Noise(gain_range=(0, v)),
+        lambda v: slt.SaltAndPepper(gain_range=v),
+        lambda v: slt.SaltAndPepper(salt_p=v),
+        lambda v: slt.SaltAndPepper(salt_p=(v, 0.5)),
+        lambda v: slt.KeypointsJitter(dx_range=v),
+        lambda v: slt.KeypointsJitter(dy_range=(0, v)),
+    ],
+)
+def test_non_finite_numeric_ranges_raise_value_error_naming_the_argument(build, bad):
+    with pytest.raises(ValueError, match=r"(gain_range|salt_p|dx_range|dy_range).*(nan|inf)"):
+        build(bad)

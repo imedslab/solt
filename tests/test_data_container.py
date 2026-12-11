@@ -266,8 +266,8 @@ def test_grayscale_image_without_channel_axis_to_torch(dtype, scale, normalize):
         ((3, 4), (1, 3, 4)),
         ((3, 4, 1), (1, 3, 4)),
         ((3, 4, 5), (5, 3, 4)),
-        ((1, 4), (1, 1, 4)),
-        ((3, 1), (1, 3, 1)),
+        ((2, 4), (1, 2, 4)),
+        ((3, 2), (1, 3, 2)),
     ],
 )
 def test_mask_to_torch_shape(mask_shape, expected_shape):

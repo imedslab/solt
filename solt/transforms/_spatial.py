@@ -33,6 +33,21 @@ def _to_int(value):
     return int(value) if isinstance(value, numbers.Integral) else value
 
 
+def _resize(img, resize_to, interpolation):
+    """Resizes the image or mask. Data with more than 4 channels is resized in groups of 4 channels: OpenCV fails to
+    resize more than 4 channels with the area interpolation (images have 1 or 3 channels, only masks can have more)."""
+    if img.ndim == 3 and img.shape[2] > 4:
+        groups = [img[:, :, i : i + 4] for i in range(0, img.shape[2], 4)]
+        return np.concatenate(
+            [
+                cv2.resize(group, resize_to, interpolation=interpolation).reshape(*resize_to[::-1], -1)
+                for group in groups
+            ],
+            axis=2,
+        )
+    return cv2.resize(img, resize_to, interpolation=interpolation)
+
+
 def _signed(pts_data):
     """Returns the coordinates in the type, which can store negative values, so that unsigned ones do not wrap around.
 
@@ -283,11 +298,11 @@ class Resize(BaseTransform, InterpolationPropertyHolder):
         if isinstance(resize_to, int):
             if h != w and self.keep_ar:
                 # resize_to is (width, height)
-                # Every side has at least one pixel, even if the image is very elongated
+                # Every side has at least two pixels, even if the image is very elongated
                 if self.height_first:
-                    resize_to = (max(1, int(self.resize_to * w / h)), self.resize_to)
+                    resize_to = (max(2, int(self.resize_to * w / h)), self.resize_to)
                 else:
-                    resize_to = (self.resize_to, max(1, int(self.resize_to * h / w)))
+                    resize_to = (self.resize_to, max(2, int(self.resize_to * h / w)))
             else:
                 resize_to = (resize_to, resize_to)
 
@@ -302,7 +317,7 @@ class Resize(BaseTransform, InterpolationPropertyHolder):
 
         resize_to = self._handle_resize(img.shape[0], img.shape[1])
 
-        return cv2.resize(img, resize_to, interpolation=interp)
+        return _resize(img, resize_to, interp)
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
@@ -533,10 +548,10 @@ class RandomResizedCrop(BaseTransform, InterpolationPropertyHolder):
         in_ratio = w / h
         if in_ratio < min(self.ratio):
             new_w = w
-            new_h = max(1, int(round(new_w / min(self.ratio))))
+            new_h = max(2, int(round(new_w / min(self.ratio))))
         elif in_ratio > max(self.ratio):
             new_h = h
-            new_w = max(1, int(round(new_h * max(self.ratio))))
+            new_w = max(2, int(round(new_h * max(self.ratio))))
 
         i = (h - new_h) // 2
         j = (w - new_w) // 2
@@ -560,7 +575,7 @@ class RandomResizedCrop(BaseTransform, InterpolationPropertyHolder):
         if settings["interpolation"][1] == "strict":
             interp = ALLOWED_INTERPOLATIONS[settings["interpolation"][0]]
 
-        return cv2.resize(img, self.resize_to, interpolation=interp)
+        return _resize(img, self.resize_to, interp)
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):

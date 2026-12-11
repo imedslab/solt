@@ -371,15 +371,13 @@ def test_transforms_do_not_change_unsigned_keypoints_of_the_caller(name):
 @pytest.mark.parametrize(
     "shape, resize_to, height_first, expected_shape",
     [
-        ((1, 100), 10, False, (1, 10)),
-        ((100, 1), 10, True, (10, 1)),
-        ((3, 100), 10, False, (1, 10)),
-        ((100, 3), 10, True, (10, 1)),
-        ((100, 1000), 5, False, (1, 5)),
+        ((3, 100), 10, False, (2, 10)),
+        ((100, 3), 10, True, (10, 2)),
+        ((100, 1000), 5, False, (2, 5)),
     ],
-    ids=["one_row", "one_column", "wide", "tall", "small_target"],
+    ids=["wide", "tall", "small_target"],
 )
-def test_resize_keep_ar_gives_every_side_at_least_one_pixel(shape, resize_to, height_first, expected_shape):
+def test_resize_keep_ar_gives_every_side_at_least_two_pixels(shape, resize_to, height_first, expected_shape):
     h, w = shape
     new_h, new_w = expected_shape
     pts = np.array([[0.0, 0.0], [w - 1.0, h - 1.0], [w // 2, h // 2]])
@@ -415,43 +413,3 @@ def test_keypoints_of_an_elongated_image_are_finite_after_resize_keep_ar(shape, 
     res = slc.Stream([slt.Resize(resize_to=10, keep_ar=True, height_first=height_first)])(data)
 
     assert torch.isfinite(res["keypoints"]).all()
-
-
-# --- Scaling of keypoints on images, which are one pixel wide or high ---------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "h, w, point, expected",
-    [
-        (5, 1, [0.0, 3.0], [0.0, 0.75]),
-        (1, 5, [3.0, 0.0], [0.75, 0.0]),
-        (1, 1, [0.0, 0.0], [0.0, 0.0]),
-        # Points outside of the image, e.g. after a crop
-        (5, 1, [2.0, 4.0], [0.0, 1.0]),
-        (1, 5, [4.0, -2.0], [1.0, 0.0]),
-    ],
-    ids=["one_pixel_wide", "one_pixel_high", "one_pixel", "outside_of_wide", "outside_of_high"],
-)
-def test_keypoints_are_scaled_to_zero_along_a_side_of_one_pixel(h, w, point, expected):
-    kpts = slc.Keypoints(np.array([point]), h, w)
-
-    res = slc.DataContainer((kpts,), "P").to_torch(as_dict=True)["keypoints"]
-
-    np.testing.assert_allclose(res.numpy(), [expected])
-    np.testing.assert_array_equal(kpts.data, [point])
-
-
-def test_stream_returns_finite_keypoints_for_an_image_of_one_pixel_width():
-    data = {"image": np.zeros((5, 1, 3), np.uint8), "keypoints": slc.Keypoints(np.array([[0.0, 2.0]]), 5, 1)}
-
-    res = slc.Stream([])(data)
-
-    np.testing.assert_allclose(res["keypoints"].numpy(), [[0.0, 0.5]])
-
-
-def test_unscaled_keypoints_of_an_image_of_one_pixel_width_are_unchanged():
-    kpts = slc.Keypoints(np.array([[2.0, 4.0]]), 5, 1)
-
-    res = slc.DataContainer((kpts,), "P").to_torch(as_dict=True, scale_keypoints=False)["keypoints"]
-
-    np.testing.assert_allclose(res.numpy(), [[2.0, 4.0]])

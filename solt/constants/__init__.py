@@ -9,7 +9,8 @@ Constants module
 
     Defines the allowed types to be stored in a DataCantainer. Can be
     ``'I'`` - image, ``'M'`` - mask, ``'D'`` - distance map (e.g. signed distance field),
-    ``'L'`` - labels, ``'P'`` - Keypoints, ``'B'`` - bounding boxes.
+    ``'L'`` - labels, ``'P'`` - Keypoints, ``'B'`` - bounding boxes. Images have 1 or 3 channels, and a
+    distance map has exactly one channel (use several ``'D'`` items for several labels).
 
 .. data:: ALLOWED_IMAGE_DTYPES
 

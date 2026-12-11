@@ -364,8 +364,8 @@ def rrc_fallback_case(request):
 @pytest.fixture(
     params=[
         # Too thin images for the requested aspect ratio: the crop must not become empty
-        ((60, 1), (0.9, 1.0), (3, 3), (1, 1)),
-        ((1, 60), (0.9, 1.0), (0.3, 0.3), (1, 1)),
+        ((60, 2), (0.9, 1.0), (3, 3), (2, 2)),
+        ((2, 60), (0.9, 1.0), (0.3, 0.3), (2, 2)),
     ],
     ids=["thin_portrait", "thin_landscape"],
 )
@@ -492,7 +492,7 @@ def rrc_dmap_case(request):
 
 def test_random_resized_crop_rescales_distance_maps_only_when_resizing(rrc_dmap_case, rrc_resize_to):
     (h, w), scale, ratio = rrc_dmap_case
-    dmap = np.random.default_rng(0).random((h, w, 2)).astype(np.float32) * 10
+    dmap = np.random.default_rng(0).random((h, w)).astype(np.float32) * 10
     random.seed(42)
     for _ in range(5):
         trf = slt.RandomResizedCrop(resize_to=rrc_resize_to, scale=scale, ratio=ratio)

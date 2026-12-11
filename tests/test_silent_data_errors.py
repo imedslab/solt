@@ -38,7 +38,7 @@ def test_converting_to_torch_does_not_change_the_keypoints_of_the_caller(make, d
 # --- Random positions ---------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("size, crop", [(5, 4), (6, 3), (4, 1)])
+@pytest.mark.parametrize("size, crop", [(5, 4), (6, 3), (4, 2)])
 def test_random_crop_reaches_every_position(size, crop):
     random.seed(0)
     # Every pixel of the image has a unique value, so the top left value shows the position of the crop

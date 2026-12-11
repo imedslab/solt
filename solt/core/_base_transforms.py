@@ -285,7 +285,7 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
 
     def _apply_distance_map(self, dmap: np.ndarray, settings: dict):
         """
-        Method, which determines the transform's behaviour when it is applied to distance maps HxW or HxWxC,
+        Method, which determines the transform's behaviour when it is applied to distance maps HxW or HxWx1,
         e.g. signed distance fields.
 
         Unlike masks, the values of distance maps have a geometric meaning, so every transform has to define

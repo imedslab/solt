@@ -119,15 +119,6 @@ def test_jpeg_compression_keeps_the_dtype_of_uint16_images(channels):
     np.testing.assert_allclose(res.astype(float), img.astype(float), rtol=0, atol=2 * 257)
 
 
-def test_jpeg_compression_keeps_the_fourth_channel():
-    img = _rgb(100, channels=4)
-    img[..., 3] = 200
-    res = slt.JPEGCompression(p=1, quality_range=(80, 80))({"image": img}).data[0]
-
-    assert res.shape == img.shape
-    np.testing.assert_array_equal(res[..., 3], img[..., 3])
-
-
 def test_noise_of_the_selected_images_only_ignores_the_dtype_of_the_others():
     random.seed(0)
     data = {"images": [_rgb(100, np.uint8), _rgb(30000, np.uint16)]}

@@ -260,3 +260,80 @@ def test_keypoints_with_frame_and_no_image_work_through_transforms_and_to_torch(
     assert np.allclose(res.data[0].data, [[6.0, 2.0], [4.0, 1.0]])
     t = solt.Stream([slt.Pad((2, 2))])(dc, return_torch=True, as_dict=False)
     assert t.shape == (2, 2)
+
+
+@pytest.mark.parametrize("shape", [(6, 7), (6, 7, 1), (6, 7, 3)])
+def test_image_with_one_or_three_channels_is_accepted(shape):
+    assert slc.DataContainer((_img(shape=shape),), "I").data[0].shape == shape
+
+
+@pytest.mark.parametrize("channels", [0, 2, 4, 5, 8])
+@pytest.mark.parametrize("entry", ["init", "from_dict_image", "from_dict_images"])
+def test_image_with_other_numbers_of_channels_is_rejected(channels, entry):
+    img = _img(shape=(6, 7, channels))
+    with pytest.raises(ValueError) as e:
+        if entry == "init":
+            slc.DataContainer((img,), "I")
+        elif entry == "from_dict_image":
+            slc.DataContainer.from_dict({"image": img})
+        else:
+            slc.DataContainer.from_dict({"images": (_img(), img)})
+    _check(e, "DataContainer: image must have 1 or 3 channels", f"got {channels}", str(img.shape))
+
+
+@pytest.mark.parametrize("shape", [(6, 7), (6, 7, 1)])
+def test_distance_map_with_one_channel_is_accepted(shape):
+    assert slc.DataContainer((np.zeros(shape, np.float32),), "D").data[0].shape == shape
+
+
+@pytest.mark.parametrize("channels", [0, 2, 3, 5])
+@pytest.mark.parametrize("entry", ["init", "from_dict"])
+def test_distance_map_with_many_channels_is_rejected(channels, entry):
+    dmap = np.zeros((6, 7, channels), np.float32)
+    with pytest.raises(ValueError) as e:
+        if entry == "init":
+            slc.DataContainer((dmap,), "D")
+        else:
+            slc.DataContainer.from_dict({"distance_map": dmap})
+    _check(e, "DataContainer: distance_map must have 1 channel", f"got {channels}", str(dmap.shape), "'D' item")
+
+
+@pytest.mark.parametrize("channels", [1, 2, 3, 5, 9])
+def test_mask_with_any_number_of_channels_is_accepted(channels):
+    assert slc.DataContainer((np.zeros((6, 7, channels), np.uint8),), "M").data[0].shape == (6, 7, channels)
+
+
+
+# --- Minimum size of the frame -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("shape", [(1, 1), (1, 5), (5, 1), (1, 5, 3), (5, 1, 3), (0, 5), (5, 0)])
+@pytest.mark.parametrize("fmt, make", [("I", lambda s: np.zeros(s, np.uint8)), ("M", lambda s: np.zeros(s, np.uint8))])
+def test_items_with_a_side_below_two_pixels_are_rejected(shape, fmt, make):
+    with pytest.raises(ValueError, match="at least 2 pixels") as info:
+        slc.DataContainer((make(shape),), fmt)
+
+    assert f"{shape[0]}x{shape[1]}" in str(info.value)
+
+
+def test_distance_map_with_a_side_of_one_pixel_is_rejected():
+    with pytest.raises(ValueError, match="at least 2 pixels"):
+        slc.DataContainer((np.zeros((1, 5), np.float32),), "D")
+
+
+@pytest.mark.parametrize("h, w", [(1, 5), (5, 1), (1, 1)])
+def test_keypoints_with_a_frame_of_one_pixel_are_rejected(h, w):
+    with pytest.raises(ValueError, match="at least 2 pixels"):
+        slc.DataContainer((slc.Keypoints(np.zeros((1, 2)), h, w),), "P")
+
+
+def test_images_of_two_pixels_are_accepted():
+    slc.DataContainer((np.zeros((2, 2), np.uint8),), "I")
+    slc.DataContainer((np.zeros((2, 2, 3), np.uint8),), "I")
+
+
+def test_to_torch_rejects_the_output_of_a_transform_which_gives_a_side_of_one_pixel():
+    trf = slt.Crop(crop_to=1)
+
+    with pytest.raises(ValueError, match="at least 2 pixels"):
+        trf({"image": np.zeros((5, 5, 3), np.uint8)})

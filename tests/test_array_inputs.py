@@ -322,7 +322,7 @@ def test_jpeg_compression_rejects_unsupported_numbers_of_channels(channels, dtyp
         _apply("jpeg", {"image": _image(dtype=dtype, channels=channels)})
 
 
-@pytest.mark.parametrize("channels", [0, 1, 3, 4])
+@pytest.mark.parametrize("channels", [0, 1, 3])
 def test_jpeg_compression_accepts_supported_numbers_of_channels(channels):
     res = _apply("jpeg", {"image": _image(channels=channels)}).data[0]
     assert res.shape == (SIZE, SIZE, max(channels, 1))

@@ -65,7 +65,6 @@ def _apply(trf, img, types="I"):
         (ValueError, _apply(slt.IntensityRemap(p=1), np.zeros((4, 4, 3), np.uint8)), ("IntensityRemap", "(4, 4, 3)")),
         (ValueError, _apply(slt.CvtColor(mode="gs2rgb"), np.zeros((4, 4), np.uint8)), ("CvtColor", "gs2rgb", "(4, 4)")),
         (ValueError, _apply(slt.CvtColor(mode="rgb2gs"), np.zeros((4, 4), np.uint8)), ("CvtColor", "rgb2gs", "(4, 4)")),
-        (ValueError, _apply(slt.CvtColor(mode="rgb2gs"), np.zeros((4, 4, 2), np.uint8)), ("CvtColor", "(4, 4, 2)")),
         (ValueError, _apply(slt.Noise(p=1), np.zeros((4, 4), np.uint8), "M"), ("Noise", "image", "'M'")),
     ],
 )

@@ -14,6 +14,7 @@ from ..core import (
     Keypoints,
 )
 from ..constants import ALLOWED_BLURS, DTYPES_MAX
+from ._intensity import _reject_non_finite
 from ..utils import (
     img_shape_checker,
     validate_numeric_range_parameter,
@@ -53,6 +54,7 @@ class Noise(BaseTransform):
 
     def __init__(self, p=0.5, gain_range=0.1, data_indices=None):
         super(Noise, self).__init__(p=p, data_indices=data_indices)
+        _reject_non_finite("Noise", "gain_range", gain_range)
         if isinstance(gain_range, (float, np.floating)):
             gain_range = (0, float(gain_range))
 
@@ -65,28 +67,21 @@ class Noise(BaseTransform):
         if not images:
             raise ValueError(f"Noise: data container must have an image, got item types {[t for _, t, _ in data]}")
 
-        # If none of the images is selected, the noise is not used, and any of them gives its shape
-        selected = [obj for i, obj in images if self.data_indices is None or i in self.data_indices]
-        obj = selected[0] if selected else images[0][1]
-        h, w = obj.shape[:2]
-        c = obj.shape[2] if obj.ndim == 3 else 1
-
-        random_state = np.random.RandomState(random.randint(0, 2**32 - 1))
-        noise_img = random_state.randn(h, w, c)
-
-        noise_img -= noise_img.min()
-        noise_img /= noise_img.max()
-
-        # The noise is in the 0-1 range, it is rescaled to the range of every image, which it is added to
-        self.state_dict = {"noise": noise_img, "gain": gain}
+        # The noise itself is not stored, as it is as large as the image: only its seed is, and the noise is generated
+        # from it for every image. The images of the same shape get the same noise.
+        self.state_dict = {"seed": random.randint(0, 2**32 - 1), "gain": gain}
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
-        noise_img = (self.state_dict["noise"] * _max_intensity(img.dtype)).astype(img.dtype)
+        noise_img = np.random.RandomState(self.state_dict["seed"]).randn(*img.shape)
+        noise_img -= noise_img.min()
+        extent = noise_img.max()
+        noise_img = noise_img / extent
+        noise_img = (noise_img * _max_intensity(img.dtype)).astype(img.dtype)
         return cv2.addWeighted(
             img,
             (1 - self.state_dict["gain"]),
-            noise_img.reshape(img.shape),
+            noise_img,
             self.state_dict["gain"],
             0,
         )
@@ -134,6 +129,8 @@ class SaltAndPepper(ImageTransform):
 
     def __init__(self, p=0.5, gain_range=0.1, salt_p=0.5, data_indices=None):
         super(SaltAndPepper, self).__init__(p=p, data_indices=data_indices)
+        _reject_non_finite("SaltAndPepper", "gain_range", gain_range)
+        _reject_non_finite("SaltAndPepper", "salt_p", salt_p)
         if isinstance(gain_range, (float, np.floating)):
             gain_range = (0, float(gain_range))
 
@@ -150,20 +147,20 @@ class SaltAndPepper(ImageTransform):
 
         random_state = np.random.RandomState(random.randint(0, 2**32 - 1))
         sp = random_state.rand(h, w) <= gain
-        salt = sp.copy() * 1.0
-        pepper = sp.copy() * 1.0
         salt_mask = random_state.rand(sp.sum()) <= salt_p
-        pepper_mask = 1 - salt_mask
-        salt[np.where(salt)] *= salt_mask
-        pepper[np.where(pepper)] *= pepper_mask
+        # Boolean masks of the pixels, which become salt and pepper, take 1 byte per pixel
+        salt = np.zeros((h, w), dtype=bool)
+        pepper = np.zeros((h, w), dtype=bool)
+        salt[sp] = salt_mask
+        pepper[sp] = ~salt_mask
 
         self.state_dict = {"salt": salt, "pepper": pepper}
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
         img = img.copy()
-        img[np.where(self.state_dict["salt"])] = _max_intensity(img.dtype)
-        img[np.where(self.state_dict["pepper"])] = 0
+        img[self.state_dict["salt"]] = _max_intensity(img.dtype)
+        img[self.state_dict["pepper"]] = 0
         return img
 
 
@@ -171,7 +168,7 @@ class Blur(ImageTransform):
     """
     Transform blurs an image
 
-    The blurs support ``uint8`` and ``uint16`` images with any number of channels, and keep the dtype.
+    The blurs support ``uint8`` and ``uint16`` images, and keep the dtype.
 
     Parameters
     ----------
@@ -247,8 +244,8 @@ class Blur(ImageTransform):
 
     @staticmethod
     def _median_blur(img, k):
-        """Median blur with the replicated border, for any kernel size and number of channels."""
-        # OpenCV does not support all the kernel sizes and numbers of channels, e.g. 5 channels with a kernel of 7
+        """Median blur with the replicated border, for any kernel size."""
+        # OpenCV supports uint16 images only with small kernels
         try:
             return cv2.medianBlur(img, ksize=k)
         except cv2.error:
@@ -295,6 +292,8 @@ class KeypointsJitter(BaseTransform):
 
     def __init__(self, p=0.5, dx_range=None, dy_range=None):
         super(KeypointsJitter, self).__init__(data_indices=None, p=p)
+        _reject_non_finite("KeypointsJitter", "dx_range", dx_range)
+        _reject_non_finite("KeypointsJitter", "dy_range", dy_range)
         if isinstance(dx_range, (float, np.floating)):
             dx_range = (-float(dx_range), float(dx_range))
 
@@ -346,8 +345,6 @@ class JPEGCompression(ImageTransform):
     Performs random JPEG-based worsening of images.
 
     JPEG has 8 bits, so ``uint16`` images are compressed in 8 bits and rescaled back to their dtype.
-    The fourth channel of 4-channel images is not compressed and stays unchanged.
-    Images must have 1, 3 or 4 channels (or no channel axis), otherwise a ``ValueError`` is raised.
 
     Parameters
     ----------
@@ -409,13 +406,10 @@ class JPEGCompression(ImageTransform):
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
-        if img.ndim == 3 and img.shape[2] not in (1, 3, 4):
-            raise ValueError(f"JPEGCompression supports images with 1, 3 or 4 channels, got {img.shape[2]} channels")
         if self.state_dict["quality"] == 100:
             return img
-        has_fourth_channel = img.ndim == 3 and img.shape[2] == 4
-        color = img[:, :, :3] if has_fourth_channel else img
         scale = _max_intensity(img.dtype) / 255
+        color = img
         if img.dtype != np.uint8:
             color = np.clip(np.round(color / scale), 0, 255).astype(np.uint8)
 
@@ -424,6 +418,4 @@ class JPEGCompression(ImageTransform):
         if img.dtype != np.uint8:
             res = (res * scale).astype(img.dtype)
 
-        if has_fourth_channel:
-            res = np.dstack((res, img[:, :, 3]))
         return res

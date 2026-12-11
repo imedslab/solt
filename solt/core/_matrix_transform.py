@@ -35,8 +35,10 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
     A ``Stream`` with ``optimize_stack=True`` follows the same rule for the fused transform. ``Rotate90`` by an odd
     number of quarter turns swaps the width and the height of the output also there.
 
-    Images and masks with more than 4 channels are warped in groups of at most 4 channels, since OpenCV gives wrong
-    values or fails with more channels. ``float16`` masks are warped in ``float32``, ``bool`` masks in
+    Masks with more than 4 channels are warped in groups of at most 4 channels, since OpenCV gives wrong values or
+    fails with more channels. A group never has exactly 2 channels: OpenCV 5.0.0 warps them wrongly, so such masks (and
+    a remainder of 2 channels) are warped channel by channel. Images have 1 or 3 channels, and distance maps one, so
+    they are warped at once. ``float16`` masks are warped in ``float32``, ``bool`` masks in
     ``uint8``, and ``int64`` masks in ``int32``. The data, which OpenCV cannot warp with the interpolation (e.g.
     ``int8`` or ``int32`` ones with the bilinear one, or ``uint32``), raises ``TypeError``.
 
@@ -311,7 +313,8 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
     def _warp_in_groups(self, warp, img: np.ndarray, settings: dict):
         """
         Warps the image or mask in groups of at most 4 channels, since OpenCV gives wrong values (and fails for the
-        bicubic interpolation) with more channels. Raises ``TypeError``, if OpenCV cannot warp the data.
+        bicubic interpolation) with more channels. A group never has exactly 2 channels, which OpenCV 5.0.0 warps
+        wrongly: they are warped one by one. Raises ``TypeError``, if OpenCV cannot warp the data.
 
         """
 
@@ -340,9 +343,18 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
                 res = res[:, :, np.newaxis]
             return res
 
-        if img.ndim == 3 and img.shape[2] > 4:
-            return np.concatenate([apply(img[:, :, i : i + 4]) for i in range(0, img.shape[2], 4)], axis=2)
-        return apply(img)
+        if img.ndim == 2:
+            return apply(img)
+        groups = []
+        for start in range(0, img.shape[2], 4):
+            stop = min(start + 4, img.shape[2])
+            if stop - start == 2:
+                groups.extend([(start, start + 1), (start + 1, stop)])
+            else:
+                groups.append((start, stop))
+        if len(groups) == 1:
+            return apply(img)
+        return np.concatenate([apply(img[:, :, start:stop]) for start, stop in groups], axis=2)
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
