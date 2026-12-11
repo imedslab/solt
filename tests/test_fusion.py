@@ -155,7 +155,8 @@ def test_fused_matrix_transforms_keep_padding_when_fused_one_has_none(img_16x16_
     first = rotate_30(padding=("r", "strict"))
     second = rotate_30(padding=("z", "strict"))
     second.padding = None if second_padding is None else (second_padding, "strict")
-    ppl = slc.Stream([first, second], optimize_stack=True)
+    # The expected result has the enlarged frame of the full geometric transform
+    ppl = slc.Stream([first, second], optimize_stack=True, ignore_fast_mode=True)
 
     res = ppl({"image": img_16x16_rgb}, return_torch=False).data[0]
 
