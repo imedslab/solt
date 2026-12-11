@@ -147,7 +147,6 @@ NON_NUMERIC_ARGUMENTS = {
     "crop_mode",
     "height_first",
     "ignore_fast_mode",
-    "ignore_state",
     "in_place",
     "interpolation",
     "keep_ar",

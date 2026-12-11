@@ -333,7 +333,8 @@ def test_images_of_two_pixels_are_accepted():
 
 
 def test_to_torch_rejects_the_output_of_a_transform_which_gives_a_side_of_one_pixel():
-    trf = slt.Crop(crop_to=1)
+    trf = slt.Crop(crop_to=2)
+    trf.crop_to = (1, 1)  # the constructor rejects sides below 2 pixels
 
     with pytest.raises(ValueError, match="at least 2 pixels"):
         trf({"image": np.zeros((5, 5, 3), np.uint8)})

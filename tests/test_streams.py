@@ -141,19 +141,18 @@ def test_transform_settings_are_used_by_subsequent_transforms_in_stream():
     assert np.any((dc_res.data[0] > 0) & (dc_res.data[0] < 1))
 
 
-@pytest.mark.parametrize("ignore_state", [True, False])
 @pytest.mark.parametrize("pipeline", [True, False])
-def test_matrix_transforms_state_reset(img_5x5, ignore_state, pipeline):
+def test_matrix_transforms_state_reset(img_5x5, pipeline):
     n_iter = 50
     if pipeline:
         ppl = slc.Stream(
             [
-                slt.Rotate(angle_range=(-180, 180), p=1, ignore_state=ignore_state),
+                slt.Rotate(angle_range=(-180, 180), p=1),
                 slt.Pad(pad_to=(10, 10)),
             ]
         )
     else:
-        ppl = slt.Rotate(angle_range=(-180, 180), p=1, ignore_state=ignore_state)
+        ppl = slt.Rotate(angle_range=(-180, 180), p=1)
 
     img_test = img_5x5.copy()
     img_test[0, 0] = 1
@@ -197,12 +196,12 @@ def test_matrix_transforms_use_cache_for_different_dc_items_raises_error(img_5x5
     if pipeline:
         ppl = slc.Stream(
             [
-                slt.Rotate(angle_range=(-180, 180), p=1, ignore_state=False),
+                slt.Rotate(angle_range=(-180, 180), p=1),
                 slt.Pad(pad_to=(10, 10)),
             ]
         )
     else:
-        ppl = slt.Rotate(angle_range=(-180, 180), p=1, ignore_state=False)
+        ppl = slt.Rotate(angle_range=(-180, 180), p=1)
 
     with pytest.raises(ValueError):
         if pipeline:
