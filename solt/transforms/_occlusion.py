@@ -25,15 +25,18 @@ class CutOut(ImageTransform):
     ----------
     cutout_size : tuple or int or float
         The size of the cutout ``(width, height)``. If ``int`` or ``float``, then the cutout is a square.
-        ``int`` values are in pixels, and ``float`` values are fractions of the image size. Each of the width and
-        the height can also be a range ``(min, max)``, from which the size of every cutout is sampled, e.g.
-        ``((4, 16), (4, 16))``. By default, it is 2.
+        ``int`` values are in pixels and must be at least 1, and ``float`` values are fractions of the image size
+        in ``(0, 1]``, e.g. ``1.0`` is the whole image. Each of the width and the height can also be a range
+        ``(min, max)``, from which the size of every cutout is sampled, e.g. ``((4, 16), (4, 16))``. The maximum of
+        a range has the same limits, and the minimum can also be 0, which gives an empty cutout.
+        The width and the height must be both ints or both floats. By default, it is 2.
     n_cuts: int or tuple of int
         Number of cutouts to make. If tuple ``(min, max)``, then it is sampled from this range. By default, it is 1.
     data_indices : tuple or None
-        Indices of the images within the data container to which this transform needs to be applied.
-        Every element within the tuple must be integer numbers.
-        If None, then the transform will be applied to all the images withing the DataContainer.
+        Indices of the items of the data container to which this transform needs to be applied. They index all
+        the items of the container, not only the images, e.g. for ``'MII'`` the images have the indices 1 and 2,
+        and ``data_indices=(1,)`` selects the first image. Every element within the tuple must be an integer.
+        If None, then the transform will be applied to all the images within the DataContainer.
     p : float
         Probability of applying this transform.
 
@@ -64,6 +67,8 @@ class CutOut(ImageTransform):
         cutout_size = tuple(CutOut._validate_size(size) for size in cutout_size)
         if CutOut._size_type(cutout_size[0]) is not CutOut._size_type(cutout_size[1]):
             raise TypeError(f"CutOut: cutout_size width and height must be both int or both float, got {cutout_size!r}")
+        for size in cutout_size:
+            CutOut._validate_limits(size)
 
         if isinstance(n_cuts, list):
             n_cuts = tuple(n_cuts)
@@ -95,24 +100,42 @@ class CutOut(ImageTransform):
         return value
 
     @staticmethod
+    def _validate_value(number, size, lowest):
+        """Validates an int (at least ``lowest`` pixels) or a float (a fraction in ``(0, 1]``) of the cutout size."""
+        if isinstance(number, float):
+            if not (0 < number <= 1 or (lowest == 0 and number == 0)):
+                raise ValueError(
+                    f"CutOut: cutout_size must be a fraction in {'[0, 1]' if lowest == 0 else '(0, 1]'} "
+                    f"when it is a float, got {size!r}"
+                )
+        elif number < lowest:
+            raise ValueError(f"CutOut: cutout_size must be at least {lowest} pixels when it is an int, got {size!r}")
+
+    @staticmethod
     def _validate_size(size):
-        """Validates the width or the height of a cutout: a number or a range (min, max) of numbers."""
+        """Validates the types of the width or the height of a cutout: a number or a range (min, max) of numbers."""
         if isinstance(size, tuple):
             if len(size) != 2:
                 raise ValueError(f"CutOut: a range in cutout_size must be a pair (min, max), got {size!r}")
             if not all(isinstance(s, (int, float)) for s in size) or not isinstance(size[0], type(size[1])):
                 raise TypeError(f"CutOut: a range in cutout_size must be two ints or two floats, got {size!r}")
-            if size[0] < 0 or size[0] > size[1]:
-                raise ValueError(
-                    f"CutOut: a range in cutout_size must be (min, max) of non-negative numbers with min <= max"
-                    f", got {size!r}"
-                )
+            if size[0] > size[1]:
+                raise ValueError(f"CutOut: a range in cutout_size must be (min, max) with min <= max, got {size!r}")
         elif not isinstance(size, (int, float)):
             raise TypeError(
                 f"CutOut: cutout_size width and height must be an int, a float, or a range of them"
                 f", got {type(size).__name__} {size!r}"
             )
         return size
+
+    @staticmethod
+    def _validate_limits(size):
+        """Validates the values of the width or the height: the minimum of a range may be 0, the maximum may not."""
+        if isinstance(size, tuple):
+            CutOut._validate_value(size[0], size, 0)
+            CutOut._validate_value(size[1], size, 1)
+        else:
+            CutOut._validate_value(size, size, 1)
 
     @staticmethod
     def _size_type(size):
@@ -197,9 +220,10 @@ class GridMask(ImageTransform):
         i.e. exactly the complement of the default mode is dropped. ``'reserve'`` is an alias of ``'reverse'``,
         kept for backward compatibility.
     data_indices : tuple or None
-        Indices of the images within the data container to which this transform needs to be applied.
-        Every element within the tuple must be integer numbers.
-        If None, then the transform will be applied to all the images withing the DataContainer.
+        Indices of the items of the data container to which this transform needs to be applied. They index all
+        the items of the container, not only the images, e.g. for ``'MII'`` the images have the indices 1 and 2,
+        and ``data_indices=(1,)`` selects the first image. Every element within the tuple must be an integer.
+        If None, then the transform will be applied to all the images within the DataContainer.
     p : float
         Probability of applying this transform.
 
@@ -219,7 +243,7 @@ class GridMask(ImageTransform):
         if d_range is None:
             d_range = (1, 10)
 
-        self.d_range = validate_numeric_range_parameter(d_range, (1, np.inf), min_val=1)
+        self.d_range = validate_numeric_range_parameter(d_range, (1, np.inf), min_val=1, name="d_range")
         if not all(isinstance(d, numbers.Integral) for d in self.d_range):
             raise TypeError(f"GridMask: d_range must be a range of two ints, got {d_range!r}")
 
@@ -257,7 +281,7 @@ class GridMask(ImageTransform):
 
         self.rotate = rotate
 
-        self.mode = validate_parameter(mode, ALLOWED_GRIDMASK_MODES, "none", heritable=False)
+        self.mode = validate_parameter(mode, ALLOWED_GRIDMASK_MODES, "none", heritable=False, name="mode")
 
     def sample_transform(self, data: DataContainer):
         h, w = super(GridMask, self).sample_transform(data)

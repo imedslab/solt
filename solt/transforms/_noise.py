@@ -27,6 +27,13 @@ def _max_intensity(dtype: np.dtype):
     return DTYPES_MAX[dtype]
 
 
+def _probability_to_float(value):
+    """Converts an ``int`` (not ``bool``) to ``float``, so that 0 and 1 are valid probabilities. Anything else stays."""
+    if isinstance(value, numbers.Integral) and not isinstance(value, (bool, np.bool_)):
+        return float(value)
+    return value
+
+
 class Noise(BaseTransform):
     """
     Adds noise to an image. Other types of data than the image are ignored.
@@ -41,9 +48,10 @@ class Noise(BaseTransform):
         Gain of the noise. Final image is created as ``(1-gain)*img + gain*noise``.
         If float, then ``gain_range = (0, gain_range)``. If None, then ``gain_range=(0, 0)``.
     data_indices : tuple or None
-        Indices of the images within the data container to which this transform needs to be applied.
-        Every element within the tuple must be integer numbers.
-        If None, then the transform will be applied to all the images withing the DataContainer.
+        Indices of the items of the data container to which this transform needs to be applied. They index all
+        the items of the container, not only the images, e.g. for ``'MII'`` the images have the indices 1 and 2,
+        and ``data_indices=(1,)`` selects the first image. Every element within the tuple must be an integer.
+        If None, then the transform will be applied to all the images within the DataContainer.
 
     """
 
@@ -58,7 +66,9 @@ class Noise(BaseTransform):
         if isinstance(gain_range, (float, np.floating)):
             gain_range = (0, float(gain_range))
 
-        self.gain_range = validate_numeric_range_parameter(gain_range, self._default_range, min_val=0, max_val=1)
+        self.gain_range = validate_numeric_range_parameter(
+            gain_range, self._default_range, min_val=0, max_val=1, name="gain_range"
+        )
 
     def sample_transform(self, data: DataContainer):
         super(Noise, self).sample_transform(data)
@@ -109,16 +119,19 @@ class SaltAndPepper(ImageTransform):
     ----------
     p : float
         Probability of applying this transform,
-    gain_range : tuple or float or None
+    gain_range : tuple or float or int or None
         Gain of the noise. Indicates percentage of indices, which will be changed.
-        If float, then ``gain_range = (0, gain_range)``.
-    salt_p : float or tuple or None
+        If float or int (0 or 1), then ``gain_range = (0, gain_range)``. If None, then ``gain_range=(0, 0)``,
+        i.e. nothing is changed. Values must be in ``[0, 1]``.
+    salt_p : float or int or tuple or None
         Percentage of salt. Percentage of pepper is ``1-salt_p``. If tuple, then ``salt_p`` is chosen
-        uniformly from the given range.
+        uniformly from the given range. An int is accepted as well, i.e. 0 (only pepper) or 1 (only salt).
+        If None, then ``salt_p=0``, i.e. all the changed pixels are pepper. Values must be in ``[0, 1]``.
     data_indices : tuple or None
-        Indices of the images within the data container to which this transform needs to be applied.
-        Every element within the tuple must be integer numbers.
-        If None, then the transform will be applied to all the images withing the DataContainer.
+        Indices of the items of the data container to which this transform needs to be applied. They index all
+        the items of the container, not only the images, e.g. for ``'MII'`` the images have the indices 1 and 2,
+        and ``data_indices=(1,)`` selects the first image. Every element within the tuple must be an integer.
+        If None, then the transform will be applied to all the images within the DataContainer.
 
     """
 
@@ -131,14 +144,16 @@ class SaltAndPepper(ImageTransform):
         super(SaltAndPepper, self).__init__(p=p, data_indices=data_indices)
         _reject_non_finite("SaltAndPepper", "gain_range", gain_range)
         _reject_non_finite("SaltAndPepper", "salt_p", salt_p)
+        gain_range = _probability_to_float(gain_range)
+        salt_p = _probability_to_float(salt_p)
         if isinstance(gain_range, (float, np.floating)):
             gain_range = (0, float(gain_range))
 
         if isinstance(salt_p, (float, np.floating)):
             salt_p = (float(salt_p), float(salt_p))
 
-        self.gain_range = validate_numeric_range_parameter(gain_range, self._default_range, 0, 1)
-        self.salt_p = validate_numeric_range_parameter(salt_p, self._default_range, 0, 1)
+        self.gain_range = validate_numeric_range_parameter(gain_range, self._default_range, 0, 1, name="gain_range")
+        self.salt_p = validate_numeric_range_parameter(salt_p, self._default_range, 0, 1, name="salt_p")
 
     def sample_transform(self, data: DataContainer):
         h, w = super(SaltAndPepper, self).sample_transform(data)
@@ -183,9 +198,10 @@ class Blur(ImageTransform):
     gaussian_sigma: int or float or tuple
         Gaussian sigma value. Used for both X and Y axes. If None, then gaussian_sigma=1.
     data_indices : tuple or None
-        Indices of the images within the data container to which this transform needs to be applied.
-        Every element within the tuple must be integer numbers.
-        If None, then the transform will be applied to all the images withing the DataContainer.
+        Indices of the items of the data container to which this transform needs to be applied. They index all
+        the items of the container, not only the images, e.g. for ``'MII'`` the images have the indices 1 and 2,
+        and ``data_indices=(1,)`` selects the first image. Every element within the tuple must be an integer.
+        If None, then the transform will be applied to all the images within the DataContainer.
 
     See also
     --------
@@ -219,11 +235,15 @@ class Blur(ImageTransform):
         if isinstance(gaussian_sigma, numbers.Real):
             gaussian_sigma = (gaussian_sigma, gaussian_sigma)
 
-        self.blur_type = validate_parameter(blur_type, ALLOWED_BLURS, "g", basic_type=str, heritable=False)
+        self.blur_type = validate_parameter(
+            blur_type, ALLOWED_BLURS, "g", basic_type=str, heritable=False, name="blur_type"
+        )
         if self.blur_type == "mo" and min(k_size) < 3:
             raise ValueError(f"Blur: k_size must be at least 3 for the motion blur, got {k_size!r}")
         self.k_size = k_size
-        self.gaussian_sigma = validate_numeric_range_parameter(gaussian_sigma, self._default_range, 0)
+        self.gaussian_sigma = validate_numeric_range_parameter(
+            gaussian_sigma, self._default_range, 0, name="gaussian_sigma"
+        )
 
     def sample_transform(self, data):
         k = random.choice(self.k_size)
@@ -300,8 +320,8 @@ class KeypointsJitter(BaseTransform):
         if isinstance(dy_range, (float, np.floating)):
             dy_range = (-float(dy_range), float(dy_range))
 
-        self.dx_range = validate_numeric_range_parameter(dx_range, (0, 0), -1, 1)
-        self.dy_range = validate_numeric_range_parameter(dy_range, (0, 0), -1, 1)
+        self.dx_range = validate_numeric_range_parameter(dx_range, (0, 0), -1, 1, name="dx_range")
+        self.dy_range = validate_numeric_range_parameter(dy_range, (0, 0), -1, 1, name="dy_range")
 
     def sample_transform(self, data: DataContainer):
         pass
@@ -346,24 +366,31 @@ class JPEGCompression(ImageTransform):
 
     JPEG has 8 bits, so ``uint16`` images are compressed in 8 bits and rescaled back to their dtype.
 
+    The quality is an int from 0 to 100. A quality of 100 leaves the image as it is. Floats are fractions of 100 and
+    are rounded to the nearest integer percent, e.g. ``0.29`` is 29. Values outside of ``[0, 100]`` (``[0, 1]`` for
+    floats), NaN and infinity are rejected.
+
     Parameters
     ----------
+    p : float
+        Probability of applying this transform.
     quality_range : float or tuple of int or int or None
         If float, then the lower bound to sample the quality is
-        between ``(quality_range*100%, 100%)``.
+        ``quality_range*100`` rounded to an integer, i.e. the quality is sampled from this bound to 100.
 
         If tuple of int, then it directly sets the quality range.
 
         If tuple of float, then the quality is sampled from
-        ``[quality_range[0]*100%, quality_range[1]*100%]``.
+        ``[round(quality_range[0]*100), round(quality_range[1]*100)]``.
 
         If int, then the quality is sampled from ``[quality_range, 100]``.
-        .
-        If None, that the quality range is ``[100, 100]``.
+
+        If None, then the quality range is ``[100, 100]``.
     data_indices : tuple or None
-        Indices of the images within the data container to which this transform needs to be applied.
-        Every element within the tuple must be integer numbers.
-        If None, then the transform will be applied to all the images withing the DataContainer.
+        Indices of the items of the data container to which this transform needs to be applied. They index all
+        the items of the container, not only the images, e.g. for ``'MII'`` the images have the indices 1 and 2,
+        and ``data_indices=(1,)`` selects the first image. Every element within the tuple must be an integer.
+        If None, then the transform will be applied to all the images within the DataContainer.
 
     """
 
@@ -376,12 +403,13 @@ class JPEGCompression(ImageTransform):
             quality_range = (100, 100)
 
         original = quality_range
+        _reject_non_finite("JPEGCompression", "quality_range", quality_range)
         accepted = "an int, a float, or a pair of ints or of floats"
         if isinstance(quality_range, numbers.Integral):
             quality_range = (int(quality_range), 100)
 
         if isinstance(quality_range, (float, np.floating)):
-            quality_range = (int(float(quality_range) * 100), 100)
+            quality_range = (round(float(quality_range) * 100), 100)
 
         # Tuples are loaded back from JSON and YAML as lists
         if isinstance(quality_range, list):
@@ -389,7 +417,7 @@ class JPEGCompression(ImageTransform):
 
         if isinstance(quality_range, tuple):
             if all(isinstance(q, (float, np.floating)) for q in quality_range):
-                quality_range = tuple(int(float(q) * 100) for q in quality_range)
+                quality_range = tuple(round(float(q) * 100) for q in quality_range)
             elif all(isinstance(q, numbers.Integral) for q in quality_range):
                 quality_range = tuple(int(q) for q in quality_range)
             else:
@@ -399,7 +427,7 @@ class JPEGCompression(ImageTransform):
                 f"JPEGCompression: quality_range must be {accepted}, got {type(original).__name__} {original!r}"
             )
 
-        self.quality_range = validate_numeric_range_parameter(quality_range, (100, 100), 0, 100)
+        self.quality_range = validate_numeric_range_parameter(quality_range, (100, 100), 0, 100, name="quality_range")
 
     def sample_transform(self, data):
         self.state_dict["quality"] = random.randint(self.quality_range[0], self.quality_range[1])

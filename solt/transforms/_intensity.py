@@ -28,10 +28,10 @@ def _reject_non_finite(owner, name, value):
 
 
 def _linear_lut(shift, contrast=1.0, dtype=np.uint8):
-    """Look-up table of the linear intensity change ``x * contrast + shift`` for all the intensities of ``dtype``."""
+    """Look-up table of ``x * contrast + shift`` for all the intensities of ``dtype``, rounded and then clipped."""
     max_value = np.iinfo(dtype).max
     lut = np.arange(0, max_value + 1) * contrast + shift
-    return np.clip(lut, 0, max_value).astype(dtype)
+    return np.clip(np.rint(lut), 0, max_value).astype(dtype)
 
 
 def _apply_lut(img, lut):
@@ -53,12 +53,15 @@ class GammaCorrection(ImageTransform):
     p : float
         Probability of applying this transform,
     gamma_range : tuple or float or None
-        Gain of the noise. Indicates percentage of indices, which will be changed.
-        If float, then ``gain_range = (1-gamma_range, 1+gamma_range)``. The values must be positive.
+        Range, from which the gamma is sampled. The intensities ``x`` become ``(x / max) ** (1 / gamma) * max``, where
+        ``max`` is 255 or 65535. Gamma above 1 brightens the image, and below 1 darkens it.
+        If float, then ``gamma_range = (1-gamma_range, 1+gamma_range)``. If None, then ``gamma_range=(1, 1)``.
+        The values must be positive.
     data_indices : tuple or None
-        Indices of the images within the data container to which this transform needs to be applied.
-        Every element within the tuple must be integer numbers.
-        If None, then the transform will be applied to all the images withing the DataContainer.
+        Indices of the items of the data container to which this transform needs to be applied. They index all
+        the items of the container, not only the images, e.g. for ``'MII'`` the images have the indices 1 and 2,
+        and ``data_indices=(1,)`` selects the first image. Every element within the tuple must be an integer.
+        If None, then the transform will be applied to all the images within the DataContainer.
 
     """
 
@@ -74,7 +77,7 @@ class GammaCorrection(ImageTransform):
         if isinstance(gamma_range, (float, np.floating)):
             gamma_range = (1 - float(gamma_range), 1 + float(gamma_range))
 
-        self.gamma_range = validate_numeric_range_parameter(gamma_range, self._default_range, 0)
+        self.gamma_range = validate_numeric_range_parameter(gamma_range, self._default_range, 0, name="gamma_range")
         if self.gamma_range[0] == 0:
             raise ValueError(f"GammaCorrection: gamma_range must be positive, got {self.gamma_range!r}")
 
@@ -104,12 +107,15 @@ class Contrast(ImageTransform):
     p : float
         Probability of applying this transform,
     contrast_range : tuple or float or None
-        Gain of the noise. Indicates percentage of indices, which will be changed.
-        If float, then ``gain_range = (1-contrast_range, 1+contrast_range)``.
+        Range, from which the multiplier of the intensities is sampled: the intensities ``x`` become ``x * contrast``,
+        rounded to the nearest integer and clipped to the range of the dtype. The values must be non-negative.
+        If float, then ``contrast_range = (1-contrast_range, 1+contrast_range)``. If None, then
+        ``contrast_range=(1, 1)``.
     data_indices : tuple or None
-        Indices of the images within the data container to which this transform needs to be applied.
-        Every element within the tuple must be integer numbers.
-        If None, then the transform will be applied to all the images withing the DataContainer.
+        Indices of the items of the data container to which this transform needs to be applied. They index all
+        the items of the container, not only the images, e.g. for ``'MII'`` the images have the indices 1 and 2,
+        and ``data_indices=(1,)`` selects the first image. Every element within the tuple must be an integer.
+        If None, then the transform will be applied to all the images within the DataContainer.
 
     """
 
@@ -127,7 +133,7 @@ class Contrast(ImageTransform):
         _reject_non_finite("Contrast", "contrast_range", contrast_range)
         if isinstance(contrast_range, (float, np.floating)):
             contrast_range = (1 - float(contrast_range), 1 + float(contrast_range))
-        return validate_numeric_range_parameter(contrast_range, Contrast._default_range, 0)
+        return validate_numeric_range_parameter(contrast_range, Contrast._default_range, 0, name="contrast_range")
 
     def sample_transform(self, data):
         contrast_mul = random.uniform(self.contrast_range[0], self.contrast_range[1])
@@ -144,18 +150,26 @@ class HSV(ImageTransform):
     """
     Performs a random HSV color shift.
 
+    Only ``uint8`` images with exactly 3 channels (RGB) are supported: a ``uint16`` image raises ``TypeError``, and
+    an image with another number of channels raises ``ValueError``. The shifts are in the units of OpenCV for
+    ``uint8`` images.
+
     Parameters
     ----------
     h_range: tuple or None
-        Hue shift range. If None, than ``h_range=(0, 0)``.
+        Hue shift range, in the OpenCV units: hue is in ``[0, 179]``, i.e. 1 unit is 2 degrees, and the shifted hue
+        wraps around 180 (e.g. red is 0, and cyan is 90). If None, then ``h_range=(0, 0)``.
     s_range: tuple or None
-        Saturation shift range. If None, then ``s_range=(0, 0)``.
+        Saturation shift range, in intensities (saturation is in ``[0, 255]``, and the result is clipped to it).
+        If None, then ``s_range=(0, 0)``.
     v_range: tuple or None
-        Value shift range. If None, then ``v_range=(0, 0)``.
+        Value shift range, in intensities (value is in ``[0, 255]``, and the result is clipped to it).
+        If None, then ``v_range=(0, 0)``.
     data_indices : tuple or None
-        Indices of the images within the data container to which this transform needs to be applied.
-        Every element within the tuple must be integer numbers.
-        If None, then the transform will be applied to all the images withing the DataContainer.
+        Indices of the items of the data container to which this transform needs to be applied. They index all
+        the items of the container, not only the images, e.g. for ``'MII'`` the images have the indices 1 and 2,
+        and ``data_indices=(1,)`` selects the first image. Every element within the tuple must be an integer.
+        If None, then the transform will be applied to all the images within the DataContainer.
     p : float
         Probability of applying this transform,
 
@@ -170,9 +184,9 @@ class HSV(ImageTransform):
         super(HSV, self).__init__(p=p, data_indices=data_indices)
         for name, value in (("h_range", h_range), ("s_range", s_range), ("v_range", v_range)):
             _reject_non_finite("HSV", name, value)
-        self.h_range = validate_numeric_range_parameter(h_range, self._default_range)
-        self.s_range = validate_numeric_range_parameter(s_range, self._default_range)
-        self.v_range = validate_numeric_range_parameter(v_range, self._default_range)
+        self.h_range = validate_numeric_range_parameter(h_range, self._default_range, name="h_range")
+        self.s_range = validate_numeric_range_parameter(s_range, self._default_range, name="s_range")
+        self.v_range = validate_numeric_range_parameter(v_range, self._default_range, name="v_range")
 
     def sample_transform(self, data):
         h = random.uniform(self.h_range[0], self.h_range[1])
@@ -223,9 +237,10 @@ class Brightness(ImageTransform):
         the mean intensity of every image. The values are not scaled for uint16 images, since the
         mean already has the intensity range of the image. ``False`` by default.
     data_indices : tuple or None
-        Indices of the images within the data container to which this transform needs to be applied.
-        Every element within the tuple must be integer numbers.
-        If None, then the transform will be applied to all the images withing the DataContainer.
+        Indices of the items of the data container to which this transform needs to be applied. They index all
+        the items of the container, not only the images, e.g. for ``'MII'`` the images have the indices 1 and 2,
+        and ``data_indices=(1,)`` selects the first image. Every element within the tuple must be an integer.
+        If None, then the transform will be applied to all the images within the DataContainer.
 
     """
 
@@ -244,7 +259,10 @@ class Brightness(ImageTransform):
         if not isinstance(relative, bool):
             raise TypeError(f"Brightness: relative must be bool, got {type(relative).__name__} {relative!r}")
         _reject_non_finite("Brightness", "brightness_range", brightness_range)
-        return validate_numeric_range_parameter(brightness_range, Brightness._default_range), relative
+        brightness_range = validate_numeric_range_parameter(
+            brightness_range, Brightness._default_range, name="brightness_range"
+        )
+        return brightness_range, relative
 
     @staticmethod
     def _change_intensity(img, state_dict, relative, contrast=1.0):
@@ -289,9 +307,10 @@ class BrightnessContrast(ImageTransform):
     relative : bool
         Whether the brightness shift is relative to the mean intensity of the image. See ``Brightness``.
     data_indices : tuple or None
-        Indices of the images within the data container to which this transform needs to be applied.
-        Every element within the tuple must be integer numbers.
-        If None, then the transform will be applied to all the images withing the DataContainer.
+        Indices of the items of the data container to which this transform needs to be applied. They index all
+        the items of the container, not only the images, e.g. for ``'MII'`` the images have the indices 1 and 2,
+        and ``data_indices=(1,)`` selects the first image. Every element within the tuple must be an integer.
+        If None, then the transform will be applied to all the images within the DataContainer.
     p : float
         Probability of applying this transform.
 
@@ -322,17 +341,21 @@ class IntensityRemap(ImageTransform):
     """
     Performs random intensity remapping [1]_.
 
+    It works only on ``uint8`` grayscale images, ``HxW`` or ``HxWx1``. Other dtypes raise ``TypeError``, and images
+    with more than one channel raise ``ValueError``.
+
     Parameters
     ----------
     p : float
         Probability of applying this transform,
     kernel_size: int
-        Size of medial filter kernel used during the generation of intensity mapping.
-        Higher value yield more monotonic mapping.
+        Size of the median filter kernel used during the generation of intensity mapping. It must be a positive odd
+        int, and an even one is rejected. Higher value yield more monotonic mapping.
     data_indices : tuple or None
-        Indices of the images within the data container to which this transform needs to be applied.
-        Every element within the tuple must be integer numbers.
-        If None, then the transform will be applied to all the images withing the DataContainer.
+        Indices of the items of the data container to which this transform needs to be applied. They index all
+        the items of the container, not only the images, e.g. for ``'MII'`` the images have the indices 1 and 2,
+        and ``data_indices=(1,)`` selects the first image. Every element within the tuple must be an integer.
+        If None, then the transform will be applied to all the images within the DataContainer.
 
     References
     ----------
@@ -368,7 +391,7 @@ class IntensityRemap(ImageTransform):
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
         if img.dtype != np.uint8:
-            raise ValueError(f"IntensityRemap: the image must be of the type uint8, got {img.dtype.name}")
+            raise TypeError(f"IntensityRemap: the image must be of the type uint8, got {img.dtype.name}")
         if img.ndim == 3 and img.shape[-1] != 1:
             raise ValueError(f"IntensityRemap: the image must be grayscale 2D, got an image of shape {img.shape}")
         return cv2.LUT(img, self.state_dict["LUT"])
@@ -382,6 +405,10 @@ class CvtColor(ImageTransform):
     If converting from RGB to grayscale, then opencv is used. Images of ``uint8`` and ``uint16`` types are supported,
     and their dtype is kept.
 
+    A grayscale image can have the shape ``HxW`` or ``HxWx1``. ``gs2rgb`` makes it ``HxWx3`` in both cases, and
+    ``rgb2gs`` leaves it as it is. As for the other transforms, the data container
+    returns ``HxW`` images with the channel axis, i.e. as ``HxWx1``.
+
     Parameters
     ----------
     mode : str or None
@@ -390,11 +417,13 @@ class CvtColor(ImageTransform):
         then nothing happens. If ``mode == 'gs2rgb'`` and the image is already RGB,
         then also nothing happens.
     keep_dim : bool
-        Whether to enforce having three channels when performing rgb to grayscale conversion
+        Whether to enforce having three channels when performing rgb to grayscale conversion. It does not change
+        grayscale images, which are never converted to three channels by ``rgb2gs``.
     data_indices : tuple or None
-        Indices of the images within the data container to which this transform needs to be applied.
-        Every element within the tuple must be integer numbers.
-        If None, then the transform will be applied to all the images withing the DataContainer.
+        Indices of the items of the data container to which this transform needs to be applied. They index all
+        the items of the container, not only the images, e.g. for ``'MII'`` the images have the indices 1 and 2,
+        and ``data_indices=(1,)`` selects the first image. Every element within the tuple must be an integer.
+        If None, then the transform will be applied to all the images within the DataContainer.
     p : float
         Probability of the transform's use. 1 by default
     See also
@@ -408,7 +437,7 @@ class CvtColor(ImageTransform):
 
     def __init__(self, mode=None, keep_dim=True, data_indices=None, p=1):
         super(CvtColor, self).__init__(p=p, data_indices=data_indices)
-        self.mode = validate_parameter(mode, ALLOWED_COLOR_CONVERSIONS, "none", heritable=False)
+        self.mode = validate_parameter(mode, ALLOWED_COLOR_CONVERSIONS, "none", heritable=False, name="mode")
         if not isinstance(keep_dim, bool):
             raise TypeError(f"CvtColor: keep_dim must be bool, got {type(keep_dim).__name__} {keep_dim!r}")
         self.keep_dim = keep_dim
@@ -418,13 +447,9 @@ class CvtColor(ImageTransform):
         # Images have 1 or 3 channels, which the data container ensures
         if self.mode == "none":
             return img
-        if img.ndim != 3:
-            raise ValueError(
-                f"CvtColor: {self.mode} requires an image with a channel axis, got an image of shape {img.shape}"
-            )
         if self.mode == "gs2rgb":
-            return np.dstack((img, img, img)) if img.shape[-1] == 1 else img
-        if img.shape[-1] == 1:
+            return np.dstack((img, img, img)) if img.ndim == 2 or img.shape[-1] == 1 else img
+        if img.ndim == 2 or img.shape[-1] == 1:
             return img
         res = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
         return np.dstack((res, res, res)) if self.keep_dim else res

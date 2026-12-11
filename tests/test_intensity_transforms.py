@@ -153,7 +153,7 @@ def test_intensity_remap_channels(img, expected):
     "img, dtype, expected",
     [
         (lf("img_3x3"), np.uint8, does_not_raise()),
-        (lf("img_3x3"), np.uint16, pytest.raises(ValueError)),
+        (lf("img_3x3"), np.uint16, pytest.raises(TypeError)),
     ],
 )
 def test_intensity_remap_dtypes(img, dtype, expected):
@@ -194,12 +194,12 @@ def test_cvtcolor_keeps_dimensions(img, expected):
     np.testing.assert_array_equal(expected, dc_res.data[0])
 
 
-@pytest.mark.parametrize("mode", ["gs2rgb", "rgb2gs"])
-def test_image_color_conversion_raises_error(mode, mask_3x4):
-    trf = slt.CvtColor(mode=mode)
-    dc = slc.DataContainer(mask_3x4.squeeze(), "I")
-    with pytest.raises(ValueError):
-        trf(dc)
+@pytest.mark.parametrize("mode, channels", [("gs2rgb", 3), ("rgb2gs", 1)])
+def test_image_color_conversion_of_a_2d_image_works_like_the_one_channel_one(mode, channels, mask_3x4):
+    img = mask_3x4.squeeze()
+    assert img.ndim == 2
+    res = slt.CvtColor(mode=mode)(slc.DataContainer(img, "I")).data[0]
+    assert res.shape == (*img.shape, channels)
 
 
 @pytest.mark.parametrize("keep_dim", [1, 1.1, "s"])
@@ -219,7 +219,7 @@ def test_random_contrast_multiplies_the_data(img_5x5):
 
 
 def _expected_brightness(img, shift):
-    lut = np.clip(np.arange(0, 256) + shift, 0, 255).astype(np.uint8)
+    lut = np.clip(np.rint(np.arange(0, 256) + shift), 0, 255).astype(np.uint8)
     return lut[img]
 
 
