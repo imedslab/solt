@@ -73,6 +73,13 @@ class Stream(Serializable):
     At the end, the stream drops the boxes, which exceed ``max_bbox_area_loss`` or ``max_bbox_outside``, and the boxes
     fully outside of the image, also if both checks are disabled. Nested streams leave this to the outermost one.
 
+    **Thread safety.** The transforms store the random parameters, which they sample for a call, on the transform
+    objects themselves until the call ends. A ``Stream`` (and any transform in it) must therefore not be called from
+    several threads at the same time: the calls overwrite each other's parameters, which raises ``KeyError`` or
+    applies different parameters to the items (e.g. an image and its mask) of one call. Create one pipeline per
+    thread instead, e.g. with ``copy.deepcopy``. Separate processes are not affected, so the worker processes of the
+    PyTorch ``DataLoader`` (``num_workers > 0``), which get their own copy of the dataset and its pipeline, are safe.
+
     """
 
     serializable_name = "stream"

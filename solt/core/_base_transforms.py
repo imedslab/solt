@@ -26,6 +26,13 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
     data_indices : tuple or None
         Indices where the transforms need to be applied. The indices can be built-in or NumPy integers. When the
         transform is applied, they must be smaller than the number of items in the data container.
+
+    Notes
+    -----
+    A transform keeps the random parameters, which it samples for a call, on itself until the call ends. Do not call
+    the same transform object (or a ``Stream`` containing it) from several threads at the same time; use one
+    pipeline per thread (e.g. a ``copy.deepcopy``). Separate processes, such as the workers of the PyTorch
+    ``DataLoader``, are not affected. See ``Stream`` for details.
     """
 
     def __init__(self, p=None, data_indices=None):
