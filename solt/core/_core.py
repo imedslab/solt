@@ -185,7 +185,7 @@ class Stream(Serializable):
                 if isinstance(trf, BaseTransform):
                     if trf.interpolation[1] != "strict":
                         trf.interpolation = (self.interpolation, trf.interpolation[1])
-                elif isinstance(trf, Stream):
+                else:  # A stream: the elements of a stream are transforms or streams
                     trf.reset_interpolation(self.interpolation)
 
     def reset_padding(self, value):
@@ -211,7 +211,7 @@ class Stream(Serializable):
                 if isinstance(trf, BaseTransform):
                     if trf.padding[1] != "strict":
                         trf.padding = (self.padding, trf.padding[1])
-                elif isinstance(trf, Stream):
+                else:  # A stream: the elements of a stream are transforms or streams
                     trf.reset_padding(self.padding)
 
     def __call__(

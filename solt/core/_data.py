@@ -282,7 +282,7 @@ class DataContainer(object):
                     )
                 h = obj.height
                 w = obj.width
-            elif t == "L":
+            else:  # Labels: they have no size
                 continue
 
             if h < 2 or w < 2:
@@ -609,7 +609,7 @@ class DataContainer(object):
                         target["labels"] = el.labels.tolist()
                 res_dict["bboxes_array"].append(target)
                 not_as_dict.append(target)
-            elif f == "L":
+            else:  # Labels, the only type left: the types are validated
                 res_dict["labels"].append(el)
                 not_as_dict.append(el)
         if not as_dict:

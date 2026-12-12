@@ -146,14 +146,12 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
                     tmp_item = self._apply_pts(item, item_settings)
                 elif t == "B":  # Bounding boxes
                     tmp_item = self._apply_bboxes(item, item_settings)
-                elif t == "L":  # Labels
+                else:  # Labels, the only type left: the types are validated by the data container
                     tmp_item = self._apply_labels(item, item_settings)
             else:
                 if t == "I" or t == "M" or t == "D":
                     tmp_item = item.copy()
-                elif t == "L":
-                    tmp_item = copy.copy(item)
-                elif t == "P" or t == "B":
+                else:  # Labels, keypoints and bounding boxes
                     tmp_item = copy.copy(item)
 
             types.append(t)

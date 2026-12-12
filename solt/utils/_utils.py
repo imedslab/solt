@@ -54,7 +54,7 @@ class Serializable(object):
                 d[item[0]] = {item[1].__class__.serializable_name: item[1].to_dict()}
             elif item[0] != "transforms":
                 d[item[0]] = _to_builtin(item[1])
-            elif isinstance(item[1], (tuple, list)) and item[0] == "transforms":
+            else:  # The transforms of a stream, which are always kept in a list
                 d[item[0]] = [{x.__class__.serializable_name: x.to_dict()} for x in item[1]]
 
         return d
