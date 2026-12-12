@@ -184,8 +184,19 @@ def test_tps_map_of_still_points_is_the_identity():
     map_x, map_y = tps_backward_map(pts, pts, h, w)
     gx, gy = np.meshgrid(np.arange(w), np.arange(h))
     assert map_x.shape == (h, w) and map_x.dtype == np.float32
-    np.testing.assert_allclose(map_x, gx, atol=1e-3)
-    np.testing.assert_allclose(map_y, gy, atol=1e-3)
+    # The upsampling is exact: OpenCV 4 would be off by up to 0.12 pixels with its fixed-point bilinear remap
+    np.testing.assert_allclose(map_x, gx, atol=1e-4)
+    np.testing.assert_allclose(map_y, gy, atol=1e-4)
+
+
+@pytest.mark.parametrize("h, w, step", [(2, 2, 8), (7, 33, 4), (31, 5, 8), (40, 61, 16)])
+def test_tps_map_of_still_points_is_the_identity_for_any_size_and_step(h, w, step):
+    xs, ys = np.meshgrid(np.linspace(0, w - 1, 3), np.linspace(0, h - 1, 3))
+    pts = np.stack([xs.ravel(), ys.ravel()], 1)
+    map_x, map_y = tps_backward_map(pts, pts, h, w, step=step)
+    gx, gy = np.meshgrid(np.arange(w), np.arange(h))
+    np.testing.assert_allclose(map_x, gx, atol=1e-4)
+    np.testing.assert_allclose(map_y, gy, atol=1e-4)
 
 
 def test_tps_map_moves_the_control_points_to_where_they_came_from():
