@@ -151,6 +151,40 @@ class Contrast(ImageTransform):
         return _apply_lut(img, self.state_dict["LUT"])
 
 
+class IntensityInversion(ImageTransform):
+    """
+    Randomly inverts the intensities of an image: ``max - x``, where ``max`` is 255 for ``uint8`` and 65535 for
+    ``uint16`` images. The dtype is kept. Other types of data than the image are ignored.
+
+    This is useful, for example, for radiographs, which can be stored in a way where the bones are dark on a bright
+    background (``MONOCHROME1``) or bright on a dark one (``MONOCHROME2``).
+
+    Put it before anything which fills new pixels: padding and the geometric transforms fill with black, and so
+    does the prediction time, where an inverted image still gets the black padding.
+
+    Parameters
+    ----------
+    p : float
+        Probability of applying this transform.
+    data_indices : tuple or None
+        Indices of the items of the data container to which this transform needs to be applied. They index all
+        the items of the container, not only the images, e.g. for ``'MII'`` the images have the indices 1 and 2,
+        and ``data_indices=(1,)`` selects the first image. Every element within the tuple must be an integer.
+        If None, then the transform will be applied to all the images within the DataContainer.
+
+    """
+
+    serializable_name = "intensity_inversion"
+    """How the class should be stored in the registry"""
+
+    def __init__(self, p=0.5, data_indices=None):
+        super(IntensityInversion, self).__init__(p=p, data_indices=data_indices)
+
+    @img_shape_checker
+    def _apply_img(self, img: np.ndarray, settings: dict):
+        return img.dtype.type(np.iinfo(img.dtype).max) - img
+
+
 class HSV(ImageTransform):
     """
     Performs a random HSV color shift.

@@ -45,6 +45,8 @@ EXACT = {
     "random_crop_without_resize": lambda: slt.RandomResizedCrop(None),
     "noise": lambda: slt.Noise(p=1),
     "gamma": lambda: slt.GammaCorrection(p=1),
+    "inversion": lambda: slt.IntensityInversion(p=1),
+    "gaussian_noise": lambda: slt.GaussianNoise(p=1),
     "salt_and_pepper": lambda: slt.SaltAndPepper(p=1),
     "blur_gaussian": lambda: slt.Blur(p=1),
     "blur_median": lambda: slt.Blur(p=1, blur_type="m"),

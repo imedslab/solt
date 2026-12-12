@@ -109,6 +109,67 @@ class Noise(BaseTransform):
         return pts
 
 
+class GaussianNoise(ImageTransform):
+    """
+    Adds zero-mean Gaussian noise to an image. Other types of data than the image are ignored.
+
+    The noise is the same in every channel of an image, e.g. an X-ray, which is grey and stored as 3 identical
+    channels, stays grey. Unlike :class:`Noise`, which blends a min-max scaled noise image into the image, this
+    does not lower the contrast, shift the mean or colour the channels apart. The result is rounded and clipped to
+    the range of the dtype, which is kept.
+
+    Parameters
+    ----------
+    sigma_range : tuple or float or None
+        Range, from which the standard deviation of the noise is sampled, in the intensities of an 8-bit image: for
+        ``uint16`` images it is multiplied by 257 (65535 / 255), so that both types get the same relative noise.
+        If float, then ``sigma_range = (0, sigma_range)``. If None, then ``sigma_range=(0, 5)``.
+        The values must not be negative.
+    p : float
+        Probability of applying this transform.
+    data_indices : tuple or None
+        Indices of the items of the data container to which this transform needs to be applied. They index all
+        the items of the container, not only the images, e.g. for ``'MII'`` the images have the indices 1 and 2,
+        and ``data_indices=(1,)`` selects the first image. Every element within the tuple must be an integer.
+        If None, then the transform will be applied to all the images within the DataContainer.
+
+    """
+
+    _default_range = (0, 5)
+
+    serializable_name = "gaussian_noise"
+    """How the class should be stored in the registry"""
+
+    def __init__(self, sigma_range=(0, 5), p=0.5, data_indices=None):
+        super(GaussianNoise, self).__init__(p=p, data_indices=data_indices)
+        _reject_non_finite("GaussianNoise", "sigma_range", sigma_range)
+        if _is_real_scalar(sigma_range):
+            sigma_range = (0, float(sigma_range))
+        self.sigma_range = validate_numeric_range_parameter(
+            sigma_range, self._default_range, min_val=0, name="sigma_range"
+        )
+
+    def sample_transform(self, data: DataContainer):
+        super(GaussianNoise, self).sample_transform(data)
+        # Only the seed is stored, as the noise is as large as the image. The images of the same size get the same
+        # noise, and the randomness comes only from the ``random`` module, which a DataLoader seeds in its workers.
+        self.state_dict = {
+            "sigma": random.uniform(self.sigma_range[0], self.sigma_range[1]),
+            "seed": random.randint(0, 2**32 - 1),
+        }
+
+    @img_shape_checker
+    def _apply_img(self, img: np.ndarray, settings: dict):
+        scale = _max_intensity(img.dtype) / 255
+        noise = np.random.RandomState(self.state_dict["seed"]).normal(
+            0.0, self.state_dict["sigma"] * scale, img.shape[:2]
+        )
+        if img.ndim == 3:
+            noise = noise[..., None]
+        res = np.rint(img.astype(np.float64) + noise)
+        return np.clip(res, 0, _max_intensity(img.dtype)).astype(img.dtype)
+
+
 class SaltAndPepper(ImageTransform):
     """
     Adds salt and pepper noise to an image. Other types of data than the image are ignored.

@@ -1,7 +1,16 @@
 from ._matrix import Rotate, Shear, Scale, Translate, Projection, Rotate90
 from ._spatial import Flip, Pad, Crop, Resize, RandomResizedCrop
-from ._intensity import GammaCorrection, HSV, IntensityRemap, CvtColor, Contrast, Brightness, BrightnessContrast
-from ._noise import Noise, SaltAndPepper, Blur, KeypointsJitter, JPEGCompression
+from ._intensity import (
+    GammaCorrection,
+    HSV,
+    IntensityRemap,
+    CvtColor,
+    Contrast,
+    Brightness,
+    BrightnessContrast,
+    IntensityInversion,
+)
+from ._noise import GaussianNoise, Noise, SaltAndPepper, Blur, KeypointsJitter, JPEGCompression
 from ._occlusion import CutOut, GridMask
 
 __all__ = [
@@ -30,4 +39,6 @@ __all__ = [
     "JPEGCompression",
     "GridMask",
     "RandomResizedCrop",
+    "IntensityInversion",
+    "GaussianNoise",
 ]
