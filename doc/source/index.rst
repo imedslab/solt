@@ -6,19 +6,21 @@
 Welcome to solt's documentation!
 ================================
 
-**solt** is a fast data augmentation library, supporting arbitrary amount of images,
+**solt** is a data augmentation library, which treats a training sample as a whole: arbitrary amount of images,
 segmentation masks, distance maps (e.g. signed distance fields), keypoints, bounding boxes
-and data labels.
-It has OpenCV in its back-end, thus it works very fast.
+and data labels go through the same pipeline, and every transform keeps them consistent.
+It has OpenCV in its back-end and gives PyTorch tensors.
 
 Features
 --------
-* Geometric transformations fusion to speed up a series of arbitrary transformations.
-* Logging of all transformations for reproducibility.
+* One container for all the items of a sample, with clear errors for what a transform cannot handle.
+* Elastic transforms (thin-plate spline) for images, masks, keypoints and bounding boxes.
+* Geometric transformations fusion: a series of them is applied as one warp.
+* Serialization of pipelines to JSON and YAML for reproducibility.
 * Support of any Computer Vision task.
 * Easy extendability, interfacing with other libraries.
 * High parametrization.
-* Nearly 100% code coverage.
+* 100% code coverage.
 
 How to install
 --------------
@@ -56,3 +58,4 @@ You can also fetch the most fresh changes from our GitHub repository:
    Distance_maps
    Keypoints
    Bounding_boxes
+   Elastic_transforms

@@ -67,6 +67,16 @@ jobs:
         with:
           ref: ${{ github.event.release.tag_name }}
 
+      - name: Check that the release tag matches the package version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' solt/__init__.py)
+          if [ "${RELEASE_TAG#v}" != "$version" ]; then
+            echo "::error::Release tag '$RELEASE_TAG' does not match solt.__version__ '$version'"
+            exit 1
+          fi
+
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.2
         with:

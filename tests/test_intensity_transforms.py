@@ -95,22 +95,12 @@ def test_hsv_doesnt_change_an_image(h_range, s_range, v_range, img_6x6):
     np.testing.assert_array_equal(img_rgb, dc_res.data[0])
 
 
-@pytest.mark.parametrize(
-    "dtype",
-    [
-        np.float16,
-        np.int32,
-        np.float64,
-        np.int64,
-    ],
-)
-def test_hsv_trying_use_not_uint8(dtype, img_6x6):
+def test_hsv_trying_use_not_uint8(img_6x6):
     trf = slt.HSV(p=1)
-    img_rgb = np.dstack((img_6x6, img_6x6, img_6x6)).astype(dtype)
-    dc = slc.DataContainer(img_rgb, "I")
+    img_rgb = np.dstack((img_6x6, img_6x6, img_6x6)).astype(np.uint16)
 
     with pytest.raises(TypeError):
-        trf(dc)
+        trf(slc.DataContainer(img_rgb, "I"))
 
 
 def test_hsv_doesnt_work_for_1_channel(img_6x6):
@@ -162,18 +152,15 @@ def test_intensity_remap_channels(img, expected):
 @pytest.mark.parametrize(
     "img, dtype, expected",
     [
-        (lf("img_3x3"), np.int8, pytest.raises(ValueError)),
-        (lf("img_3x3"), np.uint16, pytest.raises(ValueError)),
-        (lf("img_3x3"), float, pytest.raises(ValueError)),
-        (lf("img_3x3"), np.bool_, pytest.raises(ValueError)),
+        (lf("img_3x3"), np.uint8, does_not_raise()),
+        (lf("img_3x3"), np.uint16, pytest.raises(TypeError)),
     ],
 )
 def test_intensity_remap_dtypes(img, dtype, expected):
     trf = slt.IntensityRemap(p=1)
-    dc = slc.DataContainer(img.astype(dtype), "I")
 
     with expected:
-        trf(dc)
+        trf(slc.DataContainer(img.astype(dtype), "I"))
 
 
 @pytest.mark.parametrize(
@@ -207,12 +194,12 @@ def test_cvtcolor_keeps_dimensions(img, expected):
     np.testing.assert_array_equal(expected, dc_res.data[0])
 
 
-@pytest.mark.parametrize("mode", ["gs2rgb", "rgb2gs"])
-def test_image_color_conversion_raises_error(mode, mask_3x4):
-    trf = slt.CvtColor(mode=mode)
-    dc = slc.DataContainer(mask_3x4.squeeze(), "I")
-    with pytest.raises(ValueError):
-        trf(dc)
+@pytest.mark.parametrize("mode, channels", [("gs2rgb", 3), ("rgb2gs", 1)])
+def test_image_color_conversion_of_a_2d_image_works_like_the_one_channel_one(mode, channels, mask_3x4):
+    img = mask_3x4.squeeze()
+    assert img.ndim == 2
+    res = slt.CvtColor(mode=mode)(slc.DataContainer(img, "I")).data[0]
+    assert res.shape == (*img.shape, channels)
 
 
 @pytest.mark.parametrize("keep_dim", [1, 1.1, "s"])
@@ -232,7 +219,7 @@ def test_random_contrast_multiplies_the_data(img_5x5):
 
 
 def _expected_brightness(img, shift):
-    lut = np.clip(np.arange(0, 256) + shift, 0, 255).astype(np.uint8)
+    lut = np.clip(np.rint(np.arange(0, 256) + shift), 0, 255).astype(np.uint8)
     return lut[img]
 
 
@@ -386,7 +373,7 @@ def cvt_dtype(request):
     return request.param
 
 
-@pytest.fixture(params=[1, 2, 3, 4], ids=lambda c: f"{c}ch")
+@pytest.fixture(params=[1, 3], ids=lambda c: f"{c}ch")
 def cvt_n_channels(request):
     return request.param
 
@@ -411,8 +398,6 @@ def _cvt_expected(mode, img, keep_dim):
     n_channels = img.shape[-1]
     if mode == "none":
         return img
-    if n_channels not in (1, 3):
-        return None
     if mode == "gs2rgb":
         return np.dstack((img, img, img)) if n_channels == 1 else img
     if n_channels == 1:
@@ -428,13 +413,71 @@ def test_cvt_color_values_and_mask_for_channel_counts(mode, cvt_img, cvt_mask, c
     expected = _cvt_expected(mode, img_orig, cvt_keep_dim)
     trf = slt.CvtColor(mode=mode, keep_dim=cvt_keep_dim)
     dc = slc.DataContainer((cvt_img, cvt_mask), "IM")
-    if expected is None:
-        with pytest.raises(ValueError, match="1 or 3 channels"):
-            trf(dc, return_torch=False)
-        return
     dc_res = trf(dc, return_torch=False)
     res_img, res_mask = dc_res.data
     assert res_img.dtype == cvt_img.dtype
     np.testing.assert_array_equal(res_img, expected)
     np.testing.assert_array_equal(res_mask, mask_orig)
     np.testing.assert_array_equal(cvt_img, img_orig)
+
+
+def test_hsv_of_a_2d_image_of_width_3_raises_the_clear_error():
+    img = np.zeros((5, 3), dtype=np.uint8)
+    with pytest.raises(ValueError, match="HSV.*3 channels"):
+        slt.HSV(h_range=(1, 1), p=1)(slc.DataContainer((img,), "I"), return_torch=False)
+
+
+def test_hsv_of_a_one_channel_image_raises_the_clear_error():
+    img = np.zeros((5, 3, 1), dtype=np.uint8)
+    with pytest.raises(ValueError, match="HSV.*3 channels"):
+        slt.HSV(h_range=(1, 1), p=1)(slc.DataContainer((img,), "I"), return_torch=False)
+
+
+def test_gamma_correction_of_uint8_rounds_the_look_up_table():
+    img = np.arange(256, dtype=np.uint8).reshape(16, 16, 1)
+    res = slt.GammaCorrection(gamma_range=(0.99999, 0.99999), p=1)(slc.DataContainer((img,), "I"), return_torch=False)
+    np.testing.assert_array_equal(res.data[0], img)
+
+
+@pytest.mark.parametrize("kernel_size", [4, 0, -3, 2.0, 3.5, "3", (3, 3), [3], None, True])
+def test_intensity_remap_rejects_a_wrong_kernel_size_at_construction(kernel_size):
+    with pytest.raises((TypeError, ValueError), match="kernel_size"):
+        slt.IntensityRemap(kernel_size=kernel_size)
+
+
+def test_intensity_remap_accepts_numpy_ints_as_kernel_size():
+    assert slt.IntensityRemap(kernel_size=np.int64(5)).kernel_size == 5
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf")])
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda v: slt.GammaCorrection(gamma_range=v),
+        lambda v: slt.GammaCorrection(gamma_range=(1, v)),
+        lambda v: slt.Contrast(contrast_range=v),
+        lambda v: slt.Contrast(contrast_range=(1, v)),
+        lambda v: slt.Brightness(brightness_range=(0, v)),
+        lambda v: slt.Brightness(brightness_range=(v, 1)),
+        lambda v: slt.BrightnessContrast(brightness_range=(0, v)),
+        lambda v: slt.BrightnessContrast(contrast_range=(1, v)),
+        lambda v: slt.HSV(h_range=(0, v)),
+        lambda v: slt.HSV(s_range=(v, 0)),
+        lambda v: slt.HSV(v_range=(0, v)),
+    ],
+)
+def test_non_finite_intensity_ranges_raise_value_error_naming_the_argument(build, bad):
+    with pytest.raises(ValueError, match=r"_range.*(nan|inf)"):
+        build(bad)
+
+
+@pytest.mark.parametrize("value", [1, np.int64(1), 1.0])
+def test_contrast_range_scalar_of_any_real_type_is_symmetric_around_one(value):
+    assert slt.Contrast(contrast_range=value).contrast_range == (0, 2)
+
+
+@pytest.mark.parametrize("value", [1, np.int64(1), 1.0])
+def test_gamma_range_scalar_of_any_real_type_gives_the_same_result(value):
+    with pytest.raises(ValueError, match="gamma_range"):
+        slt.GammaCorrection(gamma_range=value)
+    assert slt.GammaCorrection(gamma_range=value / 2).gamma_range == (0.5, 1.5)

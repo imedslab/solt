@@ -128,32 +128,31 @@ def test_transform_settings_are_kept_after_transforms(img_5x5, mask_5x5, ppl):
 
 
 def test_transform_settings_are_used_by_subsequent_transforms_in_stream():
-    mask = np.zeros((9, 9), dtype=np.float32)
-    mask[3:6, 3:6] = 1
+    mask = np.zeros((9, 9), dtype=np.uint8)
+    mask[3:6, 3:6] = 255
     rotate = slt.Rotate(angle_range=(30, 30), p=1)
     settings = {0: {"interpolation": "bilinear"}}
 
-    dc_res = slc.Stream([rotate, rotate])(slc.DataContainer((mask,), "M", settings), return_torch=False)
-    expected = rotate(rotate(slc.DataContainer((mask,), "M", settings)))
+    dc_res = slc.Stream([rotate, rotate])(slc.DataContainer((mask,), "I", settings), return_torch=False)
+    expected = rotate(rotate(slc.DataContainer((mask,), "I", settings)))
 
     assert np.array_equal(dc_res.data[0], expected.data[0])
-    # Bilinear interpolation produces values between 0 and 1, nearest would not
-    assert np.any((dc_res.data[0] > 0) & (dc_res.data[0] < 1))
+    # Bilinear interpolation produces values between 0 and 255, nearest would not
+    assert np.any((dc_res.data[0] > 0) & (dc_res.data[0] < 255))
 
 
-@pytest.mark.parametrize("ignore_state", [True, False])
 @pytest.mark.parametrize("pipeline", [True, False])
-def test_matrix_transforms_state_reset(img_5x5, ignore_state, pipeline):
+def test_matrix_transforms_state_reset(img_5x5, pipeline):
     n_iter = 50
     if pipeline:
         ppl = slc.Stream(
             [
-                slt.Rotate(angle_range=(-180, 180), p=1, ignore_state=ignore_state),
+                slt.Rotate(angle_range=(-180, 180), p=1),
                 slt.Pad(pad_to=(10, 10)),
             ]
         )
     else:
-        ppl = slt.Rotate(angle_range=(-180, 180), p=1, ignore_state=ignore_state)
+        ppl = slt.Rotate(angle_range=(-180, 180), p=1)
 
     img_test = img_5x5.copy()
     img_test[0, 0] = 1
@@ -197,18 +196,18 @@ def test_matrix_transforms_use_cache_for_different_dc_items_raises_error(img_5x5
     if pipeline:
         ppl = slc.Stream(
             [
-                slt.Rotate(angle_range=(-180, 180), p=1, ignore_state=False),
+                slt.Rotate(angle_range=(-180, 180), p=1),
                 slt.Pad(pad_to=(10, 10)),
             ]
         )
     else:
-        ppl = slt.Rotate(angle_range=(-180, 180), p=1, ignore_state=False)
+        ppl = slt.Rotate(angle_range=(-180, 180), p=1)
 
     with pytest.raises(ValueError):
         if pipeline:
-            ppl({"images": img_5x5, "mask": mask_3x4}, return_torch=False)
+            ppl({"image": img_5x5, "mask": mask_3x4}, return_torch=False)
         else:
-            ppl({"images": img_5x5, "mask": mask_3x4})
+            ppl({"image": img_5x5, "mask": mask_3x4})
 
 
 def test_image_mask_pipeline_to_torch(img_3x4, mask_3x4):

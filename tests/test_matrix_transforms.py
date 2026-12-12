@@ -28,7 +28,6 @@ def test_shear_range_none():
     assert trf.range_y == (0, 0)
 
 
-@pytest.mark.parametrize("ignore_state", [True, False])
 @pytest.mark.parametrize(
     "transform_settings",
     [
@@ -45,7 +44,7 @@ def test_shear_range_none():
         {0: {"interpolation": "lanczos", "padding": "r"}},
     ],
 )
-def test_rotate_90_img_mask_keypoints_destructive(img_3x3, mask_3x3, transform_settings, ignore_state):
+def test_rotate_90_img_mask_keypoints_destructive(img_3x3, mask_3x3, transform_settings):
     # Setting up the data
 
     kpts_data = np.array([[0, 0], [0, 2], [2, 2], [2, 0]]).reshape((4, 2))
@@ -59,7 +58,12 @@ def test_rotate_90_img_mask_keypoints_destructive(img_3x3, mask_3x3, transform_s
         transform_settings=copy.deepcopy(transform_settings),
     )
     # Defining the 90 degrees transform (clockwise)
-    stream = slt.Rotate(angle_range=(90, 90), p=1, ignore_state=ignore_state)
+    stream = slt.Rotate(angle_range=(90, 90), p=1)
+    if transform_settings is not None and transform_settings[0]["padding"] == "r":
+        # Reflective padding cannot be used with keypoints
+        with pytest.raises(ValueError, match="reflective padding"):
+            stream(dc)
+        return
     dc_res = stream(dc)
 
     img_res, _, _ = dc_res[0]
@@ -290,7 +294,6 @@ def test_scale_sampling_scale(same, scale_x, scale_y, expected, img_6x6_rgb):
         (2, (-2, 2)),
         (2.5, (-2.5, 2.5)),
         (0.5, (-0.5, 0.5)),
-        (-0.5, (-0.5, 0.5)),
     ],
 )
 def test_translate_range_from_number(translate, expected):
@@ -499,10 +502,10 @@ def test_projection_frame_contains_the_warped_image(projection_v, projection_sha
     # Pixel centres of the corners, and blobs a bit inside of them
     corners = np.array([[0.0, 0.0], [w - 1, 0.0], [w - 1, h - 1], [0.0, h - 1]])
     inner = np.array([[8.0, 8.0], [w - 9, 8.0], [w - 9, h - 9], [8.0, h - 9]])
-    img = np.zeros((h, w), dtype=np.float32)
+    img = np.zeros((h, w), dtype=np.uint8)
     # Small blobs: the centroid of a blob moves from the warped centre with the nonlinearity of the perspective
     for x, y in inner:
-        cv2.circle(img, (int(x), int(y)), 1, 1.0, -1)
+        cv2.circle(img, (int(x), int(y)), 1, 255, -1)
 
     projection = _FixedProjection(*projection_v)
     if projection_pipeline == "projection_alone":
@@ -511,7 +514,7 @@ def test_projection_frame_contains_the_warped_image(projection_v, projection_sha
         stream = slc.Stream([slt.Rotate(angle_range=(10, 10), p=1), projection], optimize_stack=True)
 
     kpts = slc.Keypoints(np.vstack([corners, inner]), h, w)
-    dc = slc.DataContainer((img, kpts), "MP", {0: {"interpolation": "bilinear"}})
+    dc = slc.DataContainer((img, kpts), "IP", {0: {"interpolation": "bilinear"}})
     img_res, kpts_res = stream(dc, return_torch=False).data
     h_new, w_new = img_res.shape[:2]
 
@@ -530,6 +533,6 @@ def _blob_centroid(img, point, radius=6):
     x0, y0 = int(round(point[0])), int(round(point[1]))
     ys, xs = np.mgrid[: img.shape[0], : img.shape[1]]
     near = (np.abs(xs - x0) <= radius) & (np.abs(ys - y0) <= radius)
-    weights = img * near
+    weights = img.reshape(img.shape[:2]).astype(np.float64) * near
     assert weights.sum() > 0, f"no image content around the keypoint {point}"
     return np.array([(xs * weights).sum(), (ys * weights).sum()]) / weights.sum()

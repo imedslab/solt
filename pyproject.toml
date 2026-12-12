@@ -5,10 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "solt"
 dynamic = ["version"]
-description = "Optimized data augmentation library for Deep Learning"
+description = "Data augmentation library for Deep Learning: images, masks, keypoints, boxes and more, together"
 readme = { text = """Data augmentation library for Deep Learning, which supports images, segmentation masks,
 distance maps (e.g. signed distance fields), keypoints, bounding boxes and labels.
-Furthermore, SOLT is fast and has OpenCV in its backend.
+Every transform keeps all of them consistent with each other; OpenCV is in its backend and the result is ready for PyTorch.
 Full auto-generated docs and examples are available here: https://imedslab.github.io/solt/.
 """, content-type = "text/plain" }
 authors = [{ name = "Aleksei Tiulpin", email = "imeds.service@gmail.com" }]
@@ -32,7 +32,6 @@ dependencies = [
     "scipy>=1.17.0",
     "opencv-python-headless>=4.13.0.90",
     "torch>=2.9.0",
-    "torchvision>=0.24.0",
     "pyyaml>=6.0.3",
 ]
 
@@ -82,7 +81,6 @@ explicit = true
 
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
-torchvision = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
 
 [tool.setuptools.dynamic]
 version = { attr = "solt.__version__" }

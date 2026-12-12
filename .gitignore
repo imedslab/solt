@@ -33,7 +33,5 @@ solt/transforms/__pycache__/*
 .coverage
 
 
-benchmark/augbench.egg-info/
-benchmark/augbench/__pycache__/
 
 .venv/

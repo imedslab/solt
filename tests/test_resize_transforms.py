@@ -115,7 +115,7 @@ def test_different_interpolations_per_item_per_transform(img_6x6, transform_sett
 
 
 @pytest.mark.parametrize("resize_to", [(16, 12), 20, None])
-@pytest.mark.parametrize("mask_shape", [(40, 30), (40, 30, 5)])
+@pytest.mark.parametrize("mask_shape", [(40, 30), (40, 30, 1)])
 def test_random_resized_crop_img_mask(resize_to, mask_shape):
     img = np.random.randint(0, 255, (40, 30, 3), dtype=np.uint8)
     mask = np.random.randint(0, 3, mask_shape, dtype=np.uint8)
@@ -131,6 +131,7 @@ def test_random_resized_crop_img_mask(resize_to, mask_shape):
     if resize_to is not None:
         expected_img = cv2.resize(expected_img, trf.resize_to, interpolation=cv2.INTER_LINEAR)
         expected_mask = cv2.resize(expected_mask, trf.resize_to, interpolation=cv2.INTER_NEAREST)
+        expected_mask = expected_mask.reshape(mask_res.shape)
 
     assert np.array_equal(img_res, expected_img)
     assert np.array_equal(mask_res, expected_mask)
@@ -139,14 +140,14 @@ def test_random_resized_crop_img_mask(resize_to, mask_shape):
 
 
 def test_random_resized_crop_uses_item_interpolation():
-    mask = np.zeros((40, 40), dtype=np.float32)
-    mask[10:30, 10:30] = 1
+    mask = np.zeros((40, 40), dtype=np.uint8)
+    mask[10:30, 10:30] = 200
     trf = slt.RandomResizedCrop(resize_to=(17, 17), scale=(1, 1), ratio=(1, 1))
 
     res_nearest = trf(slc.DataContainer((mask,), "M")).data[0]
     res_bilinear = trf(slc.DataContainer((mask,), "M", {0: {"interpolation": "bilinear"}})).data[0]
 
-    assert set(np.unique(res_nearest)) == {0, 1}
+    assert set(np.unique(res_nearest)) == {0, 200}
     assert np.array_equal(res_bilinear, cv2.resize(mask, (17, 17), interpolation=cv2.INTER_LINEAR))
 
 
@@ -196,6 +197,7 @@ def _blob(h, w, cx, cy, sigma=3.0):
 
 def _centroid(img):
     yy, xx = np.mgrid[: img.shape[0], : img.shape[1]]
+    img = img.astype(np.float64)
     return (xx * img).sum() / img.sum(), (yy * img).sum() / img.sum()
 
 
@@ -203,7 +205,7 @@ def _centroid(img):
 @pytest.mark.parametrize("interpolation", ["bilinear", "bicubic"])
 def test_resize_keypoints_follow_the_image(resize_to, interpolation):
     h, w, cx, cy = 60, 64, 25.3, 33.7
-    img = _blob(h, w, cx, cy).astype(np.float32)[..., np.newaxis]
+    img = np.round(_blob(h, w, cx, cy) * 60000).astype(np.uint16)[..., np.newaxis]
     kpts = slc.Keypoints(np.array([[cx, cy]]), h, w)
 
     img_res, kpts_res = slt.Resize(resize_to=resize_to, interpolation=interpolation)(
@@ -236,7 +238,7 @@ def test_random_resized_crop_keypoints(resize_to):
 
 def test_random_resized_crop_keypoints_follow_the_image():
     h, w, cx, cy = 80, 80, 40.3, 39.6
-    img = _blob(h, w, cx, cy).astype(np.float32)[..., np.newaxis]
+    img = np.round(_blob(h, w, cx, cy) * 60000).astype(np.uint16)[..., np.newaxis]
     kpts = slc.Keypoints(np.array([[cx, cy]]), h, w)
     random.seed(0)
     checked = 0
@@ -363,8 +365,8 @@ def rrc_fallback_case(request):
 @pytest.fixture(
     params=[
         # Too thin images for the requested aspect ratio: the crop must not become empty
-        ((60, 1), (0.9, 1.0), (3, 3), (1, 1)),
-        ((1, 60), (0.9, 1.0), (0.3, 0.3), (1, 1)),
+        ((60, 2), (0.9, 1.0), (3, 3), (2, 2)),
+        ((2, 60), (0.9, 1.0), (0.3, 0.3), (2, 2)),
     ],
     ids=["thin_portrait", "thin_landscape"],
 )
@@ -491,7 +493,7 @@ def rrc_dmap_case(request):
 
 def test_random_resized_crop_rescales_distance_maps_only_when_resizing(rrc_dmap_case, rrc_resize_to):
     (h, w), scale, ratio = rrc_dmap_case
-    dmap = np.random.default_rng(0).random((h, w, 2)).astype(np.float32) * 10
+    dmap = np.random.default_rng(0).random((h, w)).astype(np.float32) * 10
     random.seed(42)
     for _ in range(5):
         trf = slt.RandomResizedCrop(resize_to=rrc_resize_to, scale=scale, ratio=ratio)

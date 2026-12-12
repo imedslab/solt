@@ -1,6 +1,9 @@
 """Geometric transforms defined by a transform matrix: rotations, shear, scaling, translation and projection."""
 
+import numbers
 import random
+import inspect
+import warnings
 from functools import wraps
 
 import numpy as np
@@ -13,6 +16,59 @@ from ..core import (
 from ..utils import img_shape_checker, validate_numeric_range_parameter
 
 
+def _to_builtin_number(value):
+    """Converts NumPy numbers to the built-in ones, so that unsigned values do not overflow when negated."""
+    if isinstance(value, numbers.Integral):
+        return int(value)
+    if isinstance(value, numbers.Real):
+        return float(value)
+    return value
+
+
+def _accepts_deprecated_ignore_state(init):
+    """Lets the constructor take the removed argument ``ignore_state``, which has never had any effect, so that the old
+    serialized pipelines still load. It is ignored with a ``DeprecationWarning`` and is not a part of the signature."""
+
+    @wraps(init)
+    def wrapper(self, *args, ignore_state=None, **kwargs):
+        if ignore_state is not None:
+            warnings.warn(
+                f"{type(self).__name__}: ignore_state is deprecated and has no effect, remove it from the arguments",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+        init(self, *args, **kwargs)
+
+    wrapper.__signature__ = inspect.signature(init)
+    return wrapper
+
+
+def _symmetric_range(owner, name, value):
+    """A single number ``x`` means the symmetric range ``(-x, x)``, which a negative number cannot define."""
+    value = _to_builtin_number(value)
+    if isinstance(value, (int, float)):
+        if value < 0:
+            raise ValueError(
+                f"{owner}: {name} must not be negative when it is a single number (the range is (-x, x)), "
+                f"got {value!r}; pass a (min, max) tuple for another range, e.g. ({value!r}, 0)"
+            )
+        return (-value, value)
+    return value
+
+
+def _scale_range(name, value):
+    """A single number ``x`` is the range between 1 and ``x``. Scale factors cannot be negative."""
+    value = _to_builtin_number(value)
+    if isinstance(value, (int, float)):
+        if value < 0:
+            raise ValueError(
+                f"Scale: {name} must not be negative when it is a single number (the range is between 1 and x), "
+                f"got {value!r}; scale factors are non-negative, pass a (min, max) tuple for a range"
+            )
+        return (min(1, value), max(1, value))
+    return value
+
+
 class Rotate(MatrixTransform):
     """
     Random rotation around the center clockwise
@@ -21,16 +77,17 @@ class Rotate(MatrixTransform):
     ----------
     angle_range : tuple or float or None
         Range of rotation.
-        If float, then (-angle_range, angle_range) will be used for transformation sampling.
-        if None, then angle_range=(0,0).
+        Angles in degrees. A number ``x`` means the range ``(-x, x)``: it cannot be negative, pass a ``(min, max)``
+        tuple for another range, e.g. ``(-30, -10)``. If None, then angle_range=(0, 0).
     interpolation : str or tuple or None
-        Interpolation type. Check the allowed interpolation types.
+        Interpolation type. See ``solt.constants.ALLOWED_INTERPOLATIONS``.
     padding : str or tuple or None
-        Padding mode. Check the allowed padding modes.
+        Padding mode. See ``solt.constants.ALLOWED_PADDINGS``.
     p : float
         Probability of using this transform
-    ignore_state : bool
-        Whether to ignore the state. See details in the docs for `MatrixTransform`.
+    ignore_fast_mode : bool
+        Whether to recompute the coordinate frame also without keypoints, see ``MatrixTransform``. In a ``Stream``,
+        the setting of the stream overrides it.
 
     """
 
@@ -39,27 +96,24 @@ class Rotate(MatrixTransform):
     serializable_name = "rotate"
     """How the class should be stored in the registry"""
 
+    @_accepts_deprecated_ignore_state
     def __init__(
         self,
         angle_range=None,
         interpolation="bilinear",
         padding="z",
         p=0.5,
-        ignore_state=True,
         ignore_fast_mode=False,
     ):
         super(Rotate, self).__init__(
             interpolation=interpolation,
             padding=padding,
             p=p,
-            ignore_state=ignore_state,
             affine=True,
             ignore_fast_mode=ignore_fast_mode,
         )
-        if isinstance(angle_range, (int, float)):
-            angle_range = (-angle_range, angle_range)
-
-        self.angle_range = validate_numeric_range_parameter(angle_range, self._default_range)
+        angle_range = _symmetric_range("Rotate", "angle_range", angle_range)
+        self.angle_range = validate_numeric_range_parameter(angle_range, self._default_range, name="angle_range")
 
     def sample_angle(self):
         self.state_dict["rot"] = np.deg2rad(random.uniform(self.angle_range[0], self.angle_range[1]))
@@ -93,9 +147,12 @@ class Rotate90(Rotate):
     ----------
     k : int
         How many times to rotate the data. If positive, indicates the clockwise direction.
-        Zero by default.
+        Zero by default. NumPy integers are accepted.
     p : float
         Probability of using this transform
+    ignore_fast_mode : bool
+        Whether to recompute the coordinate frame also without keypoints, see ``MatrixTransform``. In a ``Stream``,
+        the setting of the stream overrides it.
 
     """
 
@@ -103,14 +160,24 @@ class Rotate90(Rotate):
     """How the class should be stored in the registry"""
 
     def __init__(self, k=0, p=0.5, ignore_fast_mode=False):
-        if not isinstance(k, int):
-            raise TypeError("Argument `k` must be an integer!")
+        if not isinstance(k, numbers.Integral):
+            raise TypeError(f"Rotate90: k must be an integer, got {k!r} of type {type(k).__name__}")
+        k = int(k)
         super(Rotate90, self).__init__(p=p, angle_range=(k * 90, k * 90), ignore_fast_mode=ignore_fast_mode)
         self.k = k
 
     def reset_state(self):
         super(Rotate90, self).reset_state()
         self.state_dict["fused"] = False
+
+    def sample_transform_matrix(self, data):
+        super(Rotate90, self).sample_transform_matrix(data)
+        # The width and the height are swapped also if the rotation is fused with other transforms
+        self.state_dict["transposed"] = self.k % 2 == 1
+
+    def _creates_padding(self):
+        # The exact rotation by 90 degrees does not create any new pixels
+        return self.state_dict.get("fused", False)
 
     def fuse_with(self, trf):
         super(Rotate90, self).fuse_with(trf)
@@ -171,19 +238,20 @@ class Shear(MatrixTransform):
     ----------
     range_x : tuple or float or None
         Shearing range along X-axis.
-        If float, then (-range_x, range_x) will be used.
-        If None, then range_x=(0, 0)
+        A number ``x`` means the range ``(-x, x)``: it cannot be negative, pass a ``(min, max)`` tuple for another
+        range. If None, then range_x=(0, 0)
     range_y : tuple or float or None
-        Shearing range along Y-axis. If float, then (-range_y, range_y) will be used.
+        Shearing range along Y-axis. A number ``y`` means the range ``(-y, y)``, as for ``range_x``.
         If None, then range_y=(0, 0)
-    interpolation : str or tuple or None or tuple or None
-        Interpolation type. Check the allowed interpolation types.
-    padding : str
-        Padding mode. Check the allowed padding modes.
+    interpolation : str or tuple or None
+        Interpolation type. See ``solt.constants.ALLOWED_INTERPOLATIONS``.
+    padding : str or tuple or None
+        Padding mode. See ``solt.constants.ALLOWED_PADDINGS``.
     p : float
         Probability of using this transform
-    ignore_state : bool
-        Whether to ignore the state. See details in the docs for `MatrixTransform`.
+    ignore_fast_mode : bool
+        Whether to recompute the coordinate frame also without keypoints, see ``MatrixTransform``. In a ``Stream``,
+        the setting of the stream overrides it.
 
     """
 
@@ -192,6 +260,7 @@ class Shear(MatrixTransform):
     serializable_name = "shear"
     """How the class should be stored in the registry"""
 
+    @_accepts_deprecated_ignore_state
     def __init__(
         self,
         range_x=None,
@@ -199,25 +268,19 @@ class Shear(MatrixTransform):
         interpolation="bilinear",
         padding="z",
         p=0.5,
-        ignore_state=True,
         ignore_fast_mode=False,
     ):
         super(Shear, self).__init__(
             p=p,
             padding=padding,
             interpolation=interpolation,
-            ignore_state=ignore_state,
             affine=True,
             ignore_fast_mode=ignore_fast_mode,
         )
-        if isinstance(range_x, (int, float)):
-            range_x = (-range_x, range_x)
-
-        if isinstance(range_y, (int, float)):
-            range_y = (-range_y, range_y)
-
-        self.range_x = validate_numeric_range_parameter(range_x, self._default_range)
-        self.range_y = validate_numeric_range_parameter(range_y, self._default_range)
+        range_x = _symmetric_range("Shear", "range_x", range_x)
+        range_y = _symmetric_range("Shear", "range_y", range_y)
+        self.range_x = validate_numeric_range_parameter(range_x, self._default_range, name="range_x")
+        self.range_y = validate_numeric_range_parameter(range_y, self._default_range, name="range_y")
 
     def sample_shear(self):
         self.state_dict["shear_x"] = random.uniform(self.range_x[0], self.range_x[1])
@@ -247,24 +310,27 @@ class Scale(MatrixTransform):
     Parameters
     ----------
     range_x : tuple or float or None
-        Scaling range along X-axis.
-        If float, then (min(1, range_x), max(1, range_x)) will be used.
-        If None, then range_x =(1,1) by default.
-    range_y : tuple or float
-        Scaling range along Y-axis.
-        If float, then (min(1, range_y), max(1, range_y)) will be used.
-        If None, then range_y=(1,1) by default.
-    same: bool
+        Scaling range along X-axis. Scale factors are not negative: a negative number, or a tuple with a negative
+        value, raises ``ValueError``.
+        If a number ``x``, then ``(min(1, x), max(1, x))`` will be used.
+        If None, then range_x=(1, 1) by default.
+    range_y : tuple or float or None
+        Scaling range along Y-axis, defined as ``range_x``.
+        If None, then range_y=(1, 1) by default.
+    same : bool
         Indicates whether to use the same scaling factor for width and height.
     interpolation : str or tuple or None
-        Interpolation type. Check the allowed interpolation types.
-        one indicates default behavior - the ``bilinear`` mode.
-    padding : str
-        ``z`` (zero pad) or ``r`` - reflective pad.
+        Interpolation type. See ``solt.constants.ALLOWED_INTERPOLATIONS``. None means the default one, ``bilinear``.
+    padding : str or tuple or None
+        Padding mode. See ``solt.constants.ALLOWED_PADDINGS``. None means the default one, ``z`` (zero padding).
     p : float
         Probability of using this transform
-    ignore_state : bool
-        Whether to ignore the state. See details in the docs for `MatrixTransform`.
+    ignore_fast_mode : bool
+        Whether to recompute the coordinate frame also without keypoints, see ``MatrixTransform``. In a ``Stream``,
+        the setting of the stream overrides it.
+
+    A scale, which makes a side of the recomputed frame shorter than 2 pixels, raises ``ValueError`` when the frame
+    is recomputed (with keypoints or with ``ignore_fast_mode=True``).
 
     """
 
@@ -273,6 +339,7 @@ class Scale(MatrixTransform):
     serializable_name = "scale"
     """How the class should be stored in the registry"""
 
+    @_accepts_deprecated_ignore_state
     def __init__(
         self,
         range_x=None,
@@ -280,32 +347,29 @@ class Scale(MatrixTransform):
         same=True,
         interpolation="bilinear",
         p=0.5,
-        ignore_state=True,
         padding=None,
         ignore_fast_mode=False,
     ):
-
         super(Scale, self).__init__(
             interpolation=interpolation,
             padding=padding,
             p=p,
-            ignore_state=ignore_state,
             affine=True,
             ignore_fast_mode=ignore_fast_mode,
         )
 
-        if isinstance(range_x, (int, float)):
-            range_x = (min(1, range_x), max(1, range_x))
-
-        if isinstance(range_y, (int, float)):
-            range_y = (min(1, range_y), max(1, range_y))
+        range_x, range_y = _scale_range("range_x", range_x), _scale_range("range_y", range_y)
 
         self.same = same
         self.range_x = (
-            None if range_x is None else validate_numeric_range_parameter(range_x, self._default_range, min_val=0)
+            None
+            if range_x is None
+            else validate_numeric_range_parameter(range_x, self._default_range, min_val=0, name="range_x")
         )
         self.range_y = (
-            None if range_y is None else validate_numeric_range_parameter(range_y, self._default_range, min_val=0)
+            None
+            if range_y is None
+            else validate_numeric_range_parameter(range_y, self._default_range, min_val=0, name="range_y")
         )
 
     def sample_scale(self):
@@ -352,18 +416,23 @@ class Translate(MatrixTransform):
 
     Parameters
     ----------
-    range_x: tuple or int or None
-        Translation range along the horizontal axis. If int, then range_x=(-range_x, range_x).
-        If None, then range_x=(0,0).
-    range_y: tuple or int or None
-        Translation range along the vertical axis. If int, then range_y=(-range_y, range_y).
-        If None, then range_y=(0,0).
-    interpolation: str
-        Interpolation type. See allowed_interpolations in constants.
-    padding: str
-        Padding mode. See allowed_paddings  in constants
-    p: float
-        probability of applying this transform.
+    range_x : tuple or float or None
+        Translation range along the horizontal axis in pixels (ints and floats are accepted). A number ``x`` means
+        the range ``(-x, x)``: it cannot be negative, pass a ``(min, max)`` tuple for another range.
+        If None, then range_x=(0, 0).
+    range_y : tuple or float or None
+        Translation range along the vertical axis in pixels, defined as ``range_x``.
+        If None, then range_y=(0, 0).
+    interpolation : str or tuple or None
+        Interpolation type. See ``solt.constants.ALLOWED_INTERPOLATIONS``.
+    padding : str or tuple or None
+        Padding mode. See ``solt.constants.ALLOWED_PADDINGS``.
+    p : float
+        Probability of applying this transform.
+    ignore_fast_mode : bool
+        Whether to recompute the coordinate frame also without keypoints, see ``MatrixTransform``. In a ``Stream``,
+        the setting of the stream overrides it.
+
     """
 
     _default_range = (0, 0)
@@ -371,6 +440,7 @@ class Translate(MatrixTransform):
     serializable_name = "translate"
     """How the class should be stored in the registry"""
 
+    @_accepts_deprecated_ignore_state
     def __init__(
         self,
         range_x=None,
@@ -378,25 +448,19 @@ class Translate(MatrixTransform):
         interpolation="bilinear",
         padding="z",
         p=0.5,
-        ignore_state=True,
         ignore_fast_mode=False,
     ):
         super(Translate, self).__init__(
             interpolation=interpolation,
             padding=padding,
             p=p,
-            ignore_state=ignore_state,
             affine=True,
             ignore_fast_mode=ignore_fast_mode,
         )
-        if isinstance(range_x, (int, float)):
-            range_x = (min(range_x, -range_x), max(range_x, -range_x))
-
-        if isinstance(range_y, (int, float)):
-            range_y = (min(range_y, -range_y), max(range_y, -range_y))
-
-        self.range_x = validate_numeric_range_parameter(range_x, self._default_range)
-        self.range_y = validate_numeric_range_parameter(range_y, self._default_range)
+        range_x = _symmetric_range("Translate", "range_x", range_x)
+        range_y = _symmetric_range("Translate", "range_y", range_y)
+        self.range_x = validate_numeric_range_parameter(range_x, self._default_range, name="range_x")
+        self.range_y = validate_numeric_range_parameter(range_y, self._default_range, name="range_y")
 
     def sample_translate(self):
         self.state_dict["translate_x"] = random.uniform(self.range_x[0], self.range_x[1])
@@ -432,8 +496,19 @@ class Projection(MatrixTransform):
         If None, then a zero degrees rotation matrix is instantiated.
     v_range : tuple or None
         Projective parameters range. If None, then ``v_range = (0, 0)``
+    interpolation : str or tuple or None
+        Interpolation type. See ``solt.constants.ALLOWED_INTERPOLATIONS``.
+    padding : str or tuple or None
+        Padding mode. See ``solt.constants.ALLOWED_PADDINGS``.
     p : float
         Probability of using this transform.
+    ignore_fast_mode : bool
+        Whether to recompute the coordinate frame also without keypoints, see ``MatrixTransform``. In a ``Stream``,
+        the setting of the stream overrides it.
+
+    A projection, which moves a corner of the image beyond the horizon (the homogeneous coordinate is not
+    positive), raises ``ValueError``.
+
     """
 
     _default_range = (0, 0)
@@ -441,6 +516,7 @@ class Projection(MatrixTransform):
     serializable_name = "projection"
     """How the class should be stored in the registry"""
 
+    @_accepts_deprecated_ignore_state
     def __init__(
         self,
         affine_transforms=None,
@@ -448,15 +524,12 @@ class Projection(MatrixTransform):
         interpolation="bilinear",
         padding="z",
         p=0.5,
-        ignore_state=True,
         ignore_fast_mode=False,
     ):
-
         super(Projection, self).__init__(
             interpolation=interpolation,
             padding=padding,
             p=p,
-            ignore_state=ignore_state,
             affine=False,
             ignore_fast_mode=ignore_fast_mode,
         )
@@ -465,32 +538,28 @@ class Projection(MatrixTransform):
             affine_transforms = Stream()
 
         if not isinstance(affine_transforms, Stream):
-            raise TypeError("Affine transforms must be a Stream")
+            raise TypeError(
+                f"Projection: affine_transforms must be a Stream or None, got {type(affine_transforms).__name__}"
+            )
         for trf in affine_transforms.transforms:
             if not isinstance(trf, MatrixTransform):
-                raise TypeError("Affine transforms must be a MatrixTransform")
+                raise TypeError(
+                    "Projection: affine_transforms must contain only MatrixTransform, " f"got {type(trf).__name__}"
+                )
 
         self.affine_transforms = affine_transforms
-        self.vrange = validate_numeric_range_parameter(v_range, self._default_range)  # projection components.
+        # Projection components
+        self.v_range = validate_numeric_range_parameter(v_range, self._default_range, name="v_range")
 
     def sample_transform_matrix(self, data):
-        if len(self.affine_transforms.transforms) > 1:
-            trf = Stream.optimize_transforms_stack(self.affine_transforms.transforms, data)
-            if len(trf) == 0:
-                trf = None
-            else:
-                trf = trf[0]
-        elif len(self.affine_transforms.transforms) == 0:
-            trf = None
-        else:
-            trf = self.affine_transforms.transforms[0]
-            trf.sample_transform(data)
+        # Also a single transform goes through the stack, which takes its probability into account
+        trfs = Stream.optimize_transforms_stack(self.affine_transforms.transforms, data)
 
-        if trf is None:
+        if len(trfs) == 0:
             transform_matrix = np.eye(3)
         else:
-            transform_matrix = trf.state_dict["transform_matrix"].copy()
+            transform_matrix = trfs[0].state_dict["transform_matrix"].copy()
 
-        transform_matrix[-1, 0] = random.uniform(self.vrange[0], self.vrange[1])
-        transform_matrix[-1, 1] = random.uniform(self.vrange[0], self.vrange[1])
+        transform_matrix[-1, 0] = random.uniform(self.v_range[0], self.v_range[1])
+        transform_matrix[-1, 1] = random.uniform(self.v_range[0], self.v_range[1])
         self.state_dict["transform_matrix"] = transform_matrix

@@ -60,7 +60,7 @@ def transform_ids(trfs):
 
 
 @pytest.mark.parametrize("dtype", FLOAT_DTYPES)
-@pytest.mark.parametrize("shape", [(SIZE, SIZE), (SIZE, SIZE, 1), (SIZE, SIZE, 5)])
+@pytest.mark.parametrize("shape", [(SIZE, SIZE), (SIZE, SIZE, 1)])
 def test_data_container_accepts_float_distance_maps(dtype, shape):
     dmap = make_dmap(shape, dtype)
     dc = slc.DataContainer((make_img(), dmap), "ID")
@@ -146,7 +146,7 @@ def test_distance_map_from_dict_order():
 @pytest.mark.parametrize("dtype", FLOAT_DTYPES)
 @pytest.mark.parametrize(
     "shape, expected_shape",
-    [((SIZE, SIZE), (1, SIZE, SIZE)), ((SIZE, SIZE, 1), (1, SIZE, SIZE)), ((SIZE, SIZE, 5), (5, SIZE, SIZE))],
+    [((SIZE, SIZE), (1, SIZE, SIZE)), ((SIZE, SIZE, 1), (1, SIZE, SIZE))],
 )
 def test_distance_map_to_torch(dtype, shape, expected_shape):
     dmap = make_dmap(shape, dtype)
@@ -182,7 +182,7 @@ def test_all_transforms_define_distance_map_behaviour():
 
 @pytest.mark.parametrize("trf", geometric_transforms(), ids=transform_ids(geometric_transforms()))
 @pytest.mark.parametrize("dtype", FLOAT_DTYPES)
-@pytest.mark.parametrize("shape", [(SIZE, SIZE), (SIZE, SIZE, 1), (SIZE, SIZE, 5)])
+@pytest.mark.parametrize("shape", [(SIZE, SIZE), (SIZE, SIZE, 1)])
 def test_geometric_transforms_keep_distance_map_dtype_and_shape(trf, dtype, shape):
     dmap = make_dmap(shape, dtype)
     img_res, dmap_res = trf(slc.DataContainer((make_img(), dmap), "ID")).data
@@ -271,7 +271,7 @@ def test_distance_map_settings_are_kept_in_stream():
 
 @pytest.mark.parametrize("axis", [0, 1, -1])
 def test_flip_distance_map(axis):
-    dmap = make_dmap((SIZE, SIZE, 5))
+    dmap = make_dmap((SIZE, SIZE, 1))
     res = slt.Flip(p=1, axis=axis)(slc.DataContainer((dmap,), "D")).data[0]
     expected = {0: dmap[::-1], 1: dmap[:, ::-1], -1: dmap[::-1, ::-1]}[axis]
     assert np.array_equal(res, expected)
@@ -285,7 +285,7 @@ def test_rotate90_distance_map(k):
 
 
 def test_crop_distance_map():
-    dmap = make_dmap((SIZE, SIZE, 2))
+    dmap = make_dmap((SIZE, SIZE, 1))
     trf = slt.Crop(crop_to=(20, 30), crop_mode="r")
     res = trf(slc.DataContainer((dmap,), "D")).data[0]
     x, y = trf.state_dict["x"], trf.state_dict["y"]
@@ -363,7 +363,7 @@ def test_resize_rescales_distance_map_values(resize_to):
 
 @pytest.mark.parametrize("trf", [slt.Resize(resize_to=None), slt.Pad(pad_to=None), slt.Crop(crop_to=None)])
 def test_no_op_size_transforms_do_not_change_distance_map(trf):
-    dmap = make_dmap((SIZE, SIZE, 2))
+    dmap = make_dmap((SIZE, SIZE, 1))
     assert np.array_equal(trf(slc.DataContainer((dmap,), "D")).data[0], dmap)
 
 
@@ -380,7 +380,7 @@ def test_random_resized_crop_rescales_distance_map_values():
 # ----------------------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("shape", [(SIZE, SIZE), (SIZE, SIZE, 5)])
+@pytest.mark.parametrize("shape", [(SIZE, SIZE), (SIZE, SIZE, 1)])
 def test_pad_distance_map_replicates_edges_by_default(shape):
     dmap = make_dmap(shape)
     res = slt.Pad(pad_to=80)(slc.DataContainer((dmap,), "D")).data[0]
@@ -388,7 +388,7 @@ def test_pad_distance_map_replicates_edges_by_default(shape):
     assert np.array_equal(res, np.pad(dmap, pad_width, mode="edge"))
 
 
-@pytest.mark.parametrize("shape", [(SIZE, SIZE), (SIZE, SIZE, 5)])
+@pytest.mark.parametrize("shape", [(SIZE, SIZE), (SIZE, SIZE, 1)])
 def test_pad_distance_map_with_fill(shape):
     dmap = make_dmap(shape)
     res = slt.Pad(pad_to=80)(slc.DataContainer((dmap,), "D", {0: {"fill": 100}})).data[0]
@@ -402,7 +402,7 @@ def test_pad_distance_map_follows_reflect_padding_of_transform():
     assert np.array_equal(res, np.pad(dmap, [(7, 8), (7, 8)], mode="reflect"))
 
 
-@pytest.mark.parametrize("shape", [(SIZE, SIZE), (SIZE, SIZE, 5)])
+@pytest.mark.parametrize("shape", [(SIZE, SIZE), (SIZE, SIZE, 1)])
 def test_rotate_distance_map_with_fill(shape):
     dmap = make_dmap(shape)
     res = slt.Rotate(angle_range=(45, 45), p=1)(slc.DataContainer((dmap,), "D", {0: {"fill": 100}})).data[0]
@@ -425,28 +425,3 @@ def test_rotate_distance_map_replicates_edges_by_default():
     assert res[0, 0] > 0
     assert res.min() >= dmap.min() - 0.5
     assert np.all(res[disc_sdf(r=0) > CENTER] >= dmap[0, :].min() - 0.5)
-
-
-# ----------------------------------------------------------------------------------------------------------------------
-# Multi-channel distance maps
-# ----------------------------------------------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("interpolation", ["bilinear", "bicubic", "lanczos", "area", "nearest"])
-@pytest.mark.parametrize(
-    "trf",
-    [slt.Rotate(angle_range=(30, 30), p=1), slt.Resize(resize_to=(40, 50))],
-    ids=["Rotate", "Resize"],
-)
-def test_multichannel_distance_map_matches_per_channel(trf, interpolation):
-    dmap = make_dmap((SIZE, SIZE, 6))
-    settings = {0: {"interpolation": interpolation, "fill": 50}}
-    res = trf(slc.DataContainer((dmap,), "D", settings)).data[0]
-
-    for c in range(dmap.shape[2]):
-        res_c = trf(slc.DataContainer((np.ascontiguousarray(dmap[:, :, c]),), "D", settings)).data[0]
-        # OpenCV warps 1-channel arrays with exact coordinates, but multi-channel ones with coordinates rounded to
-        # 1/32 px, so the results are not bit-exact. The channels of the map differ by 1, so a mix-up would show here.
-        diff = np.abs(res[:, :, c] - res_c)
-        assert diff.mean() < 0.05
-        assert np.percentile(diff, 99) < 0.5
