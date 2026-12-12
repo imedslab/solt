@@ -9,13 +9,15 @@ import torch
 from pytest_lazy_fixtures import lf
 
 from .fixtures import *
+from .utils import ConditionalFlip
 
 
 def get_transforms_solt():
     trfs = []
     for name, obj in inspect.getmembers(sys.modules["solt.transforms"]):
         if inspect.isclass(obj):
-            trfs.append(obj)
+            # ConditionalFlip needs rules: the variant with a default rule is used
+            trfs.append(ConditionalFlip if obj is slt.ConditionalFlip else obj)
     return trfs
 
 
@@ -203,6 +205,9 @@ def _make_data(trf_cls):
     channels = 1 if trf_cls is slt.IntensityRemap else 3
     img = rng.integers(0, 255, (32, 32, channels), dtype=np.uint8)
     mask = (rng.random((32, 32)) > 0.5).astype(np.uint8)
+    if trf_cls is slt.ThinPlateSpline:
+        # It does not support the keypoints and the distance maps
+        return (img, mask), "IM"
     dmap = rng.random((32, 32)).astype(np.float32)
     kpts = slc.Keypoints(np.array([[5.0, 5.0], [20.0, 10.0]]), 32, 32)
     return (img, mask, dmap, kpts), "IMDP"

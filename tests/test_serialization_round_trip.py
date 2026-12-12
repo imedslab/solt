@@ -82,6 +82,11 @@ NON_DEFAULT_ARGUMENTS = [
     (slt.Noise, dict(p=0.3, gain_range=(0.1, 0.4), data_indices=(0,))),
     (slt.GammaCorrection, dict(p=0.3, gamma_range=(0.7, 1.4), data_indices=(0,))),
     (slt.IntensityInversion, dict(p=0.3, data_indices=(0,))),
+    (
+        slt.ConditionalFlip,
+        dict(p=0.3, axis=-1, when_any=[[{"mask": 1, "labels": [2, 3], "min_pixels": 5}], [{"mask": 2, "labels": [1]}]], data_indices=(0,)),
+    ),
+    (slt.ThinPlateSpline, dict(grid_sizes=(4, 6), magnitude=0.2, fix_border=False, p=0.3, data_indices=(0,))),
     (slt.GaussianNoise, dict(sigma_range=(1, 6), p=0.3, data_indices=(0,))),
     (slt.Contrast, dict(p=0.3, contrast_range=(0.7, 1.4), data_indices=(0,))),
     (slt.Brightness, dict(brightness_range=(-5, 9), data_indices=(0,), p=0.3, relative=True)),

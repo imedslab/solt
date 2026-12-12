@@ -1,5 +1,5 @@
 from ._matrix import Rotate, Shear, Scale, Translate, Projection, Rotate90
-from ._spatial import Flip, Pad, Crop, Resize, RandomResizedCrop
+from ._spatial import Flip, ConditionalFlip, Pad, Crop, Resize, RandomResizedCrop, ThinPlateSpline
 from ._intensity import (
     GammaCorrection,
     HSV,
@@ -41,4 +41,6 @@ __all__ = [
     "RandomResizedCrop",
     "IntensityInversion",
     "GaussianNoise",
+    "ConditionalFlip",
+    "ThinPlateSpline",
 ]

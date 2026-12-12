@@ -12,6 +12,8 @@ import solt.core as slc
 import solt.transforms as slt
 import solt.utils as slu
 
+from .utils import ConditionalFlip
+
 
 def _rgb(height=16, width=20, dtype=np.uint8):
     return (np.arange(height * width * 3) * 7 % 256).reshape((height, width, 3)).astype(dtype)
@@ -89,6 +91,9 @@ NUMERIC_ARGUMENTS = [
     (slt.Noise, "gain_range", 0.5, dict(p=1)),
     (slt.Noise, "gain_range", (0.25, 0.5), dict(p=1)),
     (slt.GammaCorrection, "gamma_range", 0.5, dict(p=1)),
+    (slt.ConditionalFlip, "axis", 1, dict(p=1, when_any=[[{"mask": 1, "labels": [1]}]])),
+    (slt.ThinPlateSpline, "magnitude", 0.25, dict(p=1)),
+    (slt.ThinPlateSpline, "grid_sizes", (3, 4), dict(p=1)),
     (slt.GaussianNoise, "sigma_range", 3, dict(p=1)),
     (slt.GaussianNoise, "sigma_range", (1.5, 4.5), dict(p=1)),
     (slt.GammaCorrection, "gamma_range", (1, 2), dict(p=1)),
@@ -148,6 +153,7 @@ NON_NUMERIC_ARGUMENTS = {
     "blur_type",
     "crop_mode",
     "height_first",
+    "fix_border",
     "ignore_fast_mode",
     "in_place",
     "interpolation",
@@ -160,6 +166,7 @@ NON_NUMERIC_ARGUMENTS = {
     "same",
     "shuffle",
     "transforms",
+    "when_any",
 }
 
 # The values are exact in float32, so that float32 and float arguments are equal
@@ -202,6 +209,9 @@ def _build(cls, name, value, kwargs):
 def _augment(obj, seed):
     random.seed(seed)
     data = _data(channels=1 if isinstance(obj, slt.IntensityRemap) else 3)
+    if isinstance(obj, slt.ThinPlateSpline):
+        # It does not support keypoints
+        data = slc.DataContainer(data.data[:2], "IM")
     if isinstance(obj, slc.Stream):
         return obj(data, return_torch=False)
     return obj(data)
@@ -248,7 +258,10 @@ def test_unsigned_numpy_integer_behaves_like_the_python_number(cls, name, value,
 
 
 TRANSFORMS_WITH_DATA_INDICES = [
-    getattr(slt, name) for name in slt.__all__ if "data_indices" in inspect.signature(getattr(slt, name)).parameters
+    # ConditionalFlip needs rules: the variant with a default rule is used
+    ConditionalFlip if getattr(slt, name) is slt.ConditionalFlip else getattr(slt, name)
+    for name in slt.__all__
+    if "data_indices" in inspect.signature(getattr(slt, name)).parameters
 ]
 
 

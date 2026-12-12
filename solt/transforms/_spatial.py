@@ -24,6 +24,7 @@ from ..utils import (
     distance_map_handler,
     img_shape_checker,
     mask_handler,
+    tps_backward_map,
     validate_numeric_range_parameter,
 )
 
@@ -159,6 +160,117 @@ class Flip(BaseTransform):
             pts_data[:, 0] = pts.width - 1 - pts_data[:, 0]
 
         return Keypoints(pts=pts_data, height=pts.height, width=pts.width)
+
+
+class ConditionalFlip(Flip):
+    """
+    Flips like :class:`Flip`, but only when the data, as this transform gets it, passes ``when_any``.
+
+    ``when_any`` is a list of rules, and any one of them is enough. A rule is a list of conditions, and all of them are
+    needed. A condition is a dict ``{"mask": i, "labels": [...], "min_pixels": n}``, which holds when the item
+    number ``i`` of the data container, which must be a mask, has at least ``n`` pixels (1 by default) with any of
+    the ``labels``. The position counts all the items, like ``data_indices``: for ``'IMM'`` the masks are 1 and 2.
+    The transform flips with the probability ``p`` times that of the rule holding, i.e. ``p`` if some rule holds and
+    0 otherwise. The condition is checked on the data at the point of the pipeline, where this transform is applied.
+
+    The labels are kept as they are, so this is for the flips which have nothing to relabel, e.g. upside down
+    (``axis=0``), unlike a left-right flip of the left and right organs.
+
+    Parameters
+    ----------
+    p : float
+        Probability of a flip, if a rule holds.
+    axis : int
+        Axis of flip. Here, 1 stands for horizontal flipping, 0 stands for the vertical one. -1 stands for
+        both axes.
+    when_any : list
+        The list of rules, each of which is a list of conditions, e.g.
+        ``[[{"mask": 1, "labels": [2, 3], "min_pixels": 50}], [{"mask": 2, "labels": [1]}]]``. It must not be empty.
+    data_indices : tuple of int or None
+        Indices of the items of the data, to which the flip is applied. If None, it is applied to all of them.
+        This does not change the items which are checked by the conditions.
+    """
+
+    serializable_name = "conditional_flip"
+    """How the class should be stored in the registry"""
+
+    def __init__(self, p=0.5, axis=0, when_any=None, data_indices=None):
+        super(ConditionalFlip, self).__init__(p=p, axis=axis, data_indices=data_indices)
+        self.when_any = self._parse_rules(when_any)
+
+    @staticmethod
+    def _parse_rules(when_any):
+        name = "ConditionalFlip: when_any"
+        if not isinstance(when_any, (list, tuple)):
+            raise TypeError(f"{name} must be a list of rules, got {when_any!r}")
+        if len(when_any) == 0:
+            raise ValueError(f"{name} must have at least one rule, got {when_any!r}")
+        rules = []
+        for rule in when_any:
+            if not isinstance(rule, (list, tuple)):
+                raise TypeError(f"{name} must be a list of rules, each a list of conditions, got the rule {rule!r}")
+            if len(rule) == 0:
+                raise ValueError(f"{name}: every rule must have at least one condition, got {rule!r}")
+            rules.append([ConditionalFlip._parse_condition(c) for c in rule])
+        return rules
+
+    @staticmethod
+    def _parse_condition(condition):
+        name = "ConditionalFlip: when_any"
+        if not isinstance(condition, dict):
+            raise TypeError(
+                f"{name}: a condition must be a dict with the keys mask, labels, min_pixels, got {condition!r}"
+            )
+        unknown = set(condition) - {"mask", "labels", "min_pixels"}
+        if unknown or not {"mask", "labels"} <= set(condition):
+            raise ValueError(
+                f"{name}: a condition needs the keys mask and labels, and may have min_pixels, got {condition!r}"
+            )
+
+        def integer(key, value, minimum):
+            if not isinstance(value, (int, np.integer)) or isinstance(value, (bool, np.bool_)):
+                raise TypeError(f"{name}: {key} must be an integer, got {value!r}")
+            if value < minimum:
+                raise ValueError(f"{name}: {key} must be at least {minimum}, got {value!r}")
+            return int(value)
+
+        labels = condition["labels"]
+        if not isinstance(labels, (list, tuple, np.ndarray)):
+            raise TypeError(f"{name}: labels must be a list of integers, got {labels!r}")
+        if len(labels) == 0:
+            raise ValueError(f"{name}: labels must not be empty, got {labels!r}")
+        return {
+            "mask": integer("mask", condition["mask"], 0),
+            "labels": [integer("labels", v, np.iinfo(np.int64).min) for v in labels],
+            "min_pixels": integer("min_pixels", condition.get("min_pixels", 1), 1),
+        }
+
+    def holds(self, data: DataContainer) -> bool:
+        """Whether any of the rules holds for the data."""
+        items = [(item, t) for item, t, _ in data]
+
+        def present(condition):
+            index = condition["mask"]
+            if index >= len(items):
+                raise ValueError(
+                    f"ConditionalFlip: a condition refers to the item {index}, but the data container has "
+                    f"{len(items)} items"
+                )
+            item, t = items[index]
+            if t != "M":
+                raise ValueError(
+                    f"ConditionalFlip: a condition needs the item {index} to be a mask, got the item type {t!r}"
+                )
+            return int(np.isin(item, condition["labels"]).sum()) >= condition["min_pixels"]
+
+        return any(all(present(c) for c in rule) for rule in self.when_any)
+
+    def sample_transform(self, data: DataContainer):
+        super(ConditionalFlip, self).sample_transform(data)
+        self.state_dict["flip"] = self.holds(data)
+
+    def apply(self, data: DataContainer):
+        return super(ConditionalFlip, self).apply(data) if self.state_dict["flip"] else data
 
 
 class Pad(BaseTransform, PaddingPropertyHolder):
@@ -618,3 +730,139 @@ class RandomResizedCrop(BaseTransform, InterpolationPropertyHolder):
 
         new_w, new_h = self.resize_to
         return Keypoints(Resize.resize_points(pts_data, new_w / crop_w, new_h / crop_h), new_h, new_w)
+
+
+class ThinPlateSpline(BaseTransform):
+    """
+    Distorts an image and its masks alike with a thin-plate spline, which is smooth.
+
+    The spline goes through a ``k x k`` grid of control points, where ``k`` is drawn from ``grid_sizes``. Each control
+    point is moved by up to ``magnitude`` of the spacing between the control points along each axis, so a coarse grid
+    bends broadly and a fine one wobbles locally and less. The image is resampled bilinearly, the masks by the nearest
+    neighbour (the labels stay labels, whatever the dtype and the number of channels is), and the area outside of the
+    frame is black. The size of the data does not change.
+
+    Keypoints, bounding boxes and distance maps are not supported (``NotImplementedError``): the warp is not
+    invertible in a closed form, and the distances change under it.
+
+    The transform keeps the maps of the warp (two ``float32`` arrays of the size of the image) until the next call.
+
+    Parameters
+    ----------
+    grid_sizes : int or tuple of int
+        Numbers of control points on a side, from which one is drawn at random for every call, each at least 2 (at
+        least 3 with ``fix_border``).
+    magnitude : float
+        How far a control point moves, as a fraction of the spacing of the grid, from 0 (no change) to
+        less than 0.5.
+    fix_border : bool
+        Whether to keep the outer ring of the control points still, and to pin the edges between them as well, so the
+        frame stays put and nothing from outside is pulled in.
+    p : float
+        Probability of applying this transform.
+    data_indices : tuple of int or None
+        Indices of the items of the data, to which the transform is applied. If None, it is applied to all of them.
+
+    """
+
+    serializable_name = "tps"
+    """How the class should be stored in the registry"""
+
+    def __init__(self, grid_sizes=(3, 5), magnitude=0.1, fix_border=True, p=0.5, data_indices=None):
+        super(ThinPlateSpline, self).__init__(p=p, data_indices=data_indices)
+        if isinstance(grid_sizes, (int, np.integer)) and not isinstance(grid_sizes, (bool, np.bool_)):
+            grid_sizes = (grid_sizes,)
+        if not isinstance(grid_sizes, (tuple, list)) or len(grid_sizes) == 0:
+            raise TypeError(
+                f"ThinPlateSpline: grid_sizes must be an int or a non-empty tuple of int, got {grid_sizes!r}"
+            )
+        for k in grid_sizes:
+            if not isinstance(k, (int, np.integer)) or isinstance(k, (bool, np.bool_)):
+                raise TypeError(f"ThinPlateSpline: grid_sizes must contain integers, got {grid_sizes!r}")
+        if not isinstance(fix_border, (bool, np.bool_)):
+            raise TypeError(f"ThinPlateSpline: fix_border must be a bool, got {fix_border!r}")
+        if isinstance(magnitude, (bool, np.bool_)) or not isinstance(magnitude, numbers.Real):
+            raise TypeError(f"ThinPlateSpline: magnitude must be a number, got {magnitude!r}")
+        self.grid_sizes = tuple(int(k) for k in grid_sizes)
+        self.fix_border = bool(fix_border)
+        self.magnitude = float(magnitude)
+        if min(self.grid_sizes) < 2:
+            raise ValueError(f"ThinPlateSpline: grid_sizes must be at least 2, got {self.grid_sizes}")
+        if self.fix_border and min(self.grid_sizes) < 3:
+            raise ValueError(
+                f"ThinPlateSpline: grid_sizes must be at least 3 with fix_border, as no point could move otherwise, "
+                f"got {self.grid_sizes}"
+            )
+        if not 0 <= self.magnitude < 0.5:
+            raise ValueError(
+                f"ThinPlateSpline: magnitude must be from 0 to 0.5 (of the spacing of the points), got {magnitude!r}"
+            )
+
+    def sample_transform(self, data: DataContainer):
+        h, w = super(ThinPlateSpline, self).sample_transform(data)
+        k = random.choice(self.grid_sizes)
+        xs, ys = np.linspace(0, w - 1, k), np.linspace(0, h - 1, k)
+        sx, sy = (w - 1) / (k - 1), (h - 1) / (k - 1)
+        src, dst = [], []
+        for i, y in enumerate(ys):
+            for j, x in enumerate(xs):
+                border = i in (0, k - 1) or j in (0, k - 1)
+                if self.fix_border and border:
+                    continue
+                src.append((x, y))
+                dst.append(
+                    (
+                        x + random.uniform(-self.magnitude, self.magnitude) * sx,
+                        y + random.uniform(-self.magnitude, self.magnitude) * sy,
+                    )
+                )
+        if self.fix_border:
+            # The spline is global: pinning only the control points of the border lets the edges bend between them, so
+            # the edges are pinned four times as densely
+            bx, by = np.linspace(0, w - 1, 4 * (k - 1) + 1), np.linspace(0, h - 1, 4 * (k - 1) + 1)
+            still = {(x, 0.0) for x in bx} | {(x, float(h - 1)) for x in bx}
+            still |= {(0.0, y) for y in by} | {(float(w - 1), y) for y in by}
+            src += sorted(still)
+            dst += sorted(still)
+        src, dst = np.array(src), np.array(dst)
+        # The image and the masks share the maps, so they agree exactly. The maps are evaluated about every eighth of
+        # the spacing of the points, which is within ~0.6 pixels of the exact spline
+        map_x, map_y = tps_backward_map(src, dst, h, w, step=int(np.clip(min(sx, sy) / 8, 4, 16)))
+        if self.fix_border:
+            # The pinned edges map to themselves, but the spline overshoots them by a hundredth of a pixel just inside,
+            # which would blend a little black into the edge pixels of the image
+            map_x, map_y = np.clip(map_x, 0, w - 1), np.clip(map_y, 0, h - 1)
+        self.state_dict.update({"k": k, "src": src, "dst": dst, "map_x": map_x, "map_y": map_y})
+
+    @img_shape_checker
+    def _apply_img(self, img: np.ndarray, settings: dict):
+        return cv2.remap(
+            img,
+            self.state_dict["map_x"],
+            self.state_dict["map_y"],
+            cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=0,
+        )
+
+    def _apply_mask(self, mask: np.ndarray, settings: dict):
+        # Nearest neighbour with NumPy: it keeps every dtype and any number of channels, unlike OpenCV
+        ix = np.rint(self.state_dict["map_x"]).astype(np.int64)
+        iy = np.rint(self.state_dict["map_y"]).astype(np.int64)
+        h, w = mask.shape[:2]
+        inside = (ix >= 0) & (ix < w) & (iy >= 0) & (iy < h)
+        res = mask[np.clip(iy, 0, h - 1), np.clip(ix, 0, w - 1)]
+        res[~inside] = 0
+        return res
+
+    def _apply_labels(self, labels, settings: dict):
+        return labels
+
+    def _apply_distance_map(self, dmap: np.ndarray, settings: dict):
+        raise NotImplementedError("ThinPlateSpline does not support distance maps!")
+
+    def _apply_pts(self, pts: Keypoints, settings: dict):
+        raise NotImplementedError("ThinPlateSpline does not support keypoints!")
+
+    def _apply_bboxes(self, bboxes, settings: dict):
+        raise NotImplementedError("ThinPlateSpline does not support bounding boxes!")

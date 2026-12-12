@@ -24,6 +24,18 @@ def assert_data_containers_equal(dc, dc_new):
             assert d1 == d2
 
 
+class ConditionalFlip(slt.ConditionalFlip):
+    """``ConditionalFlip`` with a rule, which holds for every mask with a non-zero pixel or an image-only container,
+    so that the generic tests, which create every transform without arguments, can create it. Not registered."""
+
+    def __init__(self, p=0.5, axis=0, when_any=(({"mask": 1, "labels": [1]},),), data_indices=None):
+        super().__init__(p=p, axis=axis, when_any=[list(rule) for rule in when_any], data_indices=data_indices)
+
+    def holds(self, data):
+        # The containers of the generic tests have no masks sometimes
+        return len(data) < 2 or super().holds(data)
+
+
 def other_padding(padding):
     return "r" if padding == "z" else "z"
 

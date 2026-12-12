@@ -67,6 +67,13 @@ EXACT = {
     "jpeg_lossless": lambda: slt.JPEGCompression(p=1),
 }
 
+# Transforms, which depend on the content of the masks, so that they cannot be compared on different masks
+CONTENT_DEPENDENT = {
+    "conditional_flip": lambda: slt.ConditionalFlip(p=1, when_any=[[{"mask": 1, "labels": [1]}]]),
+    # It does not support distance maps, keypoints and bounding boxes (see test_conditional_flip_and_tps.py)
+    "tps": lambda: slt.ThinPlateSpline(p=1, grid_sizes=(3,), magnitude=0.2),
+}
+
 TRANSFORMS = {**WARPS, **SPATIAL, **EXACT}
 
 
@@ -102,7 +109,7 @@ def _read_only(arr):
 
 def test_every_transform_is_covered_by_these_tests():
     covered = set()
-    for make in TRANSFORMS.values():
+    for make in [*TRANSFORMS.values(), *CONTENT_DEPENDENT.values()]:
         trf = make()
         covered |= {type(t).__name__ for t in getattr(trf, "transforms", [trf])}
     assert covered == set(slt.__all__)

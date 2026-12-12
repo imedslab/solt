@@ -4,6 +4,7 @@ from ._utils import img_shape_checker
 from ._utils import distance_map_handler, distance_map_border, mask_handler, mask_to_sdf
 from ._utils import Serializable
 from ._utils import from_dict, from_json, from_yaml
+from ._tps import tps_backward_map
 
 __all__ = [
     "from_json",
@@ -17,4 +18,5 @@ __all__ = [
     "mask_to_sdf",
     "validate_numeric_range_parameter",
     "validate_parameter",
+    "tps_backward_map",
 ]
