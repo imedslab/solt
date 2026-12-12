@@ -336,3 +336,21 @@ def test_salt_and_pepper_state_is_small():
 def test_non_finite_numeric_ranges_raise_value_error_naming_the_argument(build, bad):
     with pytest.raises(ValueError, match=r"(gain_range|salt_p|dx_range|dy_range).*(nan|inf)"):
         build(bad)
+
+
+@pytest.mark.parametrize("value", [1, np.int64(1), np.int32(1), 1.0, np.float32(1)])
+def test_noise_gain_range_scalar_of_any_real_type_means_zero_to_the_value(value):
+    assert slt.Noise(gain_range=value).gain_range == (0, 1)
+
+
+@pytest.mark.parametrize("value", [1, np.int64(1), 1.0])
+def test_jitter_range_scalar_of_any_real_type_is_symmetric(value):
+    trf = slt.KeypointsJitter(dx_range=value, dy_range=value)
+    assert trf.dx_range == (-1, 1) and trf.dy_range == (-1, 1)
+
+
+@pytest.mark.parametrize("cls, kwarg", [(slt.Noise, "gain_range"), (slt.KeypointsJitter, "dx_range")])
+@pytest.mark.parametrize("value", [True, np.bool_(True)])
+def test_scalar_ranges_still_reject_bools(cls, kwarg, value):
+    with pytest.raises(TypeError, match=kwarg):
+        cls(**{kwarg: value})

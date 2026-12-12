@@ -27,6 +27,11 @@ def _reject_non_finite(owner, name, value):
             raise ValueError(f"{owner}: {name} must be finite, got {value!r}")
 
 
+def _is_real_scalar(value):
+    """True for a Python or NumPy integer or float; ``bool`` and ``np.bool_`` are not numbers here."""
+    return isinstance(value, (int, float, np.integer, np.floating)) and not isinstance(value, (bool, np.bool_))
+
+
 def _linear_lut(shift, contrast=1.0, dtype=np.uint8):
     """Look-up table of ``x * contrast + shift`` for all the intensities of ``dtype``, rounded and then clipped."""
     max_value = np.iinfo(dtype).max
@@ -74,7 +79,7 @@ class GammaCorrection(ImageTransform):
         super(GammaCorrection, self).__init__(p=p, data_indices=data_indices)
         _reject_non_finite("GammaCorrection", "gamma_range", gamma_range)
 
-        if isinstance(gamma_range, (float, np.floating)):
+        if _is_real_scalar(gamma_range):
             gamma_range = (1 - float(gamma_range), 1 + float(gamma_range))
 
         self.gamma_range = validate_numeric_range_parameter(gamma_range, self._default_range, 0, name="gamma_range")
@@ -131,7 +136,7 @@ class Contrast(ImageTransform):
     def parse_contrast_range(contrast_range):
         """Validates the contrast range. A float ``c`` becomes ``(1 - c, 1 + c)``."""
         _reject_non_finite("Contrast", "contrast_range", contrast_range)
-        if isinstance(contrast_range, (float, np.floating)):
+        if _is_real_scalar(contrast_range):
             contrast_range = (1 - float(contrast_range), 1 + float(contrast_range))
         return validate_numeric_range_parameter(contrast_range, Contrast._default_range, 0, name="contrast_range")
 

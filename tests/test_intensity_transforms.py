@@ -469,3 +469,15 @@ def test_intensity_remap_accepts_numpy_ints_as_kernel_size():
 def test_non_finite_intensity_ranges_raise_value_error_naming_the_argument(build, bad):
     with pytest.raises(ValueError, match=r"_range.*(nan|inf)"):
         build(bad)
+
+
+@pytest.mark.parametrize("value", [1, np.int64(1), 1.0])
+def test_contrast_range_scalar_of_any_real_type_is_symmetric_around_one(value):
+    assert slt.Contrast(contrast_range=value).contrast_range == (0, 2)
+
+
+@pytest.mark.parametrize("value", [1, np.int64(1), 1.0])
+def test_gamma_range_scalar_of_any_real_type_gives_the_same_result(value):
+    with pytest.raises(ValueError, match="gamma_range"):
+        slt.GammaCorrection(gamma_range=value)
+    assert slt.GammaCorrection(gamma_range=value / 2).gamma_range == (0.5, 1.5)

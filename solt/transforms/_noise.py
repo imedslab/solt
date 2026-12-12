@@ -14,7 +14,7 @@ from ..core import (
     Keypoints,
 )
 from ..constants import ALLOWED_BLURS, DTYPES_MAX
-from ._intensity import _reject_non_finite
+from ._intensity import _is_real_scalar, _reject_non_finite
 from ..utils import (
     img_shape_checker,
     validate_numeric_range_parameter,
@@ -63,7 +63,7 @@ class Noise(BaseTransform):
     def __init__(self, p=0.5, gain_range=0.1, data_indices=None):
         super(Noise, self).__init__(p=p, data_indices=data_indices)
         _reject_non_finite("Noise", "gain_range", gain_range)
-        if isinstance(gain_range, (float, np.floating)):
+        if _is_real_scalar(gain_range):
             gain_range = (0, float(gain_range))
 
         self.gain_range = validate_numeric_range_parameter(
@@ -314,10 +314,10 @@ class KeypointsJitter(BaseTransform):
         super(KeypointsJitter, self).__init__(data_indices=None, p=p)
         _reject_non_finite("KeypointsJitter", "dx_range", dx_range)
         _reject_non_finite("KeypointsJitter", "dy_range", dy_range)
-        if isinstance(dx_range, (float, np.floating)):
+        if _is_real_scalar(dx_range):
             dx_range = (-float(dx_range), float(dx_range))
 
-        if isinstance(dy_range, (float, np.floating)):
+        if _is_real_scalar(dy_range):
             dy_range = (-float(dy_range), float(dy_range))
 
         self.dx_range = validate_numeric_range_parameter(dx_range, (0, 0), -1, 1, name="dx_range")
