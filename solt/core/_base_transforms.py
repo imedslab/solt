@@ -316,6 +316,19 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
         """
         raise NotImplementedError(f"{self.__class__.__name__} does not support distance maps!")
 
+    def _box_outline(self, boxes: np.ndarray):
+        """
+        Points of the outline of the boxes ``(m, 4)`` (x_min, y_min, x_max, y_max), which are transformed as keypoints
+        to get the new boxes. For the transforms, which map lines to lines, the four corners are enough. A transform,
+        which bends the lines, overrides this to return more points.
+
+        Returns
+        -------
+        out : numpy.ndarray
+            Points ``(m, k, 2)``: ``k`` points of the outline of every box.
+        """
+        return np.stack([boxes[:, [0, 1]], boxes[:, [2, 1]], boxes[:, [2, 3]], boxes[:, [0, 3]]], axis=1)
+
     def _apply_bboxes(self, bboxes: BoundingBoxes, settings: dict):
         """
         Method, which determines the transform's behaviour when it is applied to bounding boxes.
@@ -341,10 +354,10 @@ class BaseTransform(Serializable, metaclass=ABCMeta):
         tracks_unclipped = bboxes.unclipped is not bboxes.data
         # The unclipped boxes are transformed together with the boxes, to measure the fraction outside of the image
         boxes = np.concatenate([bboxes.data, bboxes.unclipped]) if tracks_unclipped else bboxes.data
-        corners = np.stack([boxes[:, [0, 1]], boxes[:, [2, 1]], boxes[:, [2, 3]], boxes[:, [0, 3]]], axis=1)
+        corners = self._box_outline(boxes)
         # Keypoints are the centres of pixels, while the coordinates of the boxes are continuous
         pts = self._apply_pts(Keypoints(corners.reshape(-1, 2) - 0.5, bboxes.height, bboxes.width), settings)
-        corners = pts.data.reshape(-1, 4, 2) + 0.5
+        corners = pts.data.reshape(-1, corners.shape[1], 2) + 0.5
         boxes = np.concatenate([corners.min(axis=1), corners.max(axis=1)], axis=1)
         unclipped = boxes[n:] if tracks_unclipped else None
         # DataContainer clips the boxes to the new image

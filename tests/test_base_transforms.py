@@ -205,11 +205,11 @@ def _make_data(trf_cls):
     channels = 1 if trf_cls is slt.IntensityRemap else 3
     img = rng.integers(0, 255, (32, 32, channels), dtype=np.uint8)
     mask = (rng.random((32, 32)) > 0.5).astype(np.uint8)
-    if trf_cls is slt.ThinPlateSpline:
-        # It does not support the keypoints and the distance maps
-        return (img, mask), "IM"
-    dmap = rng.random((32, 32)).astype(np.float32)
     kpts = slc.Keypoints(np.array([[5.0, 5.0], [20.0, 10.0]]), 32, 32)
+    if trf_cls is slt.ThinPlateSpline:
+        # It does not support the distance maps
+        return (img, mask, kpts), "IMP"
+    dmap = rng.random((32, 32)).astype(np.float32)
     return (img, mask, dmap, kpts), "IMDP"
 
 

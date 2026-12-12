@@ -25,6 +25,7 @@ from ..utils import (
     img_shape_checker,
     mask_handler,
     tps_backward_map,
+    tps_forward_points,
     validate_numeric_range_parameter,
 )
 
@@ -727,8 +728,11 @@ class ThinPlateSpline(BaseTransform):
     neighbour (the labels stay labels), and the area outside of the
     frame is black. The size of the data does not change.
 
-    Keypoints, bounding boxes and distance maps are not supported (``NotImplementedError``): the warp is not
-    invertible in a closed form, and the distances change under it.
+    Keypoints move to where the content of the image under them goes: the point ``p`` goes to such ``q``, that the
+    spline of the image takes ``q`` back to ``p`` (found by the Newton iterations, so there is no systematic error
+    between the keypoints and the image). The edges of a bounding box bend, so every edge of a box is moved at
+    ``16`` points, and the new box is the one enclosing them; the boxes are clipped to the image and dropped as usual
+    (see ``Stream``). Distance maps are not supported (``NotImplementedError``): the distances change under the warp.
 
     The transform keeps the maps of the warp (two ``float32`` arrays of the size of the image) until the next call.
 
@@ -752,6 +756,8 @@ class ThinPlateSpline(BaseTransform):
 
     serializable_name = "tps"
     """How the class should be stored in the registry"""
+
+    _OUTLINE_POINTS_PER_EDGE = 16
 
     def __init__(self, grid_sizes=(3, 5), magnitude=0.1, fix_border=True, p=0.5, data_indices=None):
         super(ThinPlateSpline, self).__init__(p=p, data_indices=data_indices)
@@ -848,7 +854,15 @@ class ThinPlateSpline(BaseTransform):
         raise NotImplementedError("ThinPlateSpline does not support distance maps!")
 
     def _apply_pts(self, pts: Keypoints, settings: dict):
-        raise NotImplementedError("ThinPlateSpline does not support keypoints!")
+        moved = tps_forward_points(self.state_dict["src"], self.state_dict["dst"], pts.data)
+        return Keypoints(moved, pts.height, pts.width)
 
-    def _apply_bboxes(self, bboxes, settings: dict):
-        raise NotImplementedError("ThinPlateSpline does not support bounding boxes!")
+    def _box_outline(self, boxes: np.ndarray):
+        # The edges of a box bend, so the four corners do not enclose the warped box: the whole outline is moved
+        t = np.arange(self._OUTLINE_POINTS_PER_EDGE) / self._OUTLINE_POINTS_PER_EDGE
+        x0, y0, x1, y1 = (boxes[:, i, None] for i in range(4))
+        top = np.stack([x0 + (x1 - x0) * t, y0 + 0 * t], axis=-1)
+        right = np.stack([x1 + 0 * t, y0 + (y1 - y0) * t], axis=-1)
+        bottom = np.stack([x1 - (x1 - x0) * t, y1 + 0 * t], axis=-1)
+        left = np.stack([x0 + 0 * t, y1 - (y1 - y0) * t], axis=-1)
+        return np.concatenate([top, right, bottom, left], axis=1)

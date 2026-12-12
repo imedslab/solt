@@ -17,6 +17,7 @@ Full auto-generated docs and examples are available at [https://imedslab.github.
 
 - Images, masks, distance maps, keypoints, bounding boxes and labels, several of each at the same time, in one container.
   A transform that cannot handle an item type raises a clear error instead of silently leaving it out of sync
+- Elastic transforms (`ThinPlateSpline`) that move images, masks, keypoints and boxes together
 - Pipelines: streams, random selection of transforms, and fusion of consecutive geometric transforms into one warp
 - Serialization of the whole pipeline to JSON and YAML, and back
 - Tensors for PyTorch out of the box, safe for the `DataLoader` workers

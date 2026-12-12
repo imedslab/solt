@@ -70,7 +70,7 @@ EXACT = {
 # Transforms, which depend on the content of the masks, so that they cannot be compared on different masks
 CONTENT_DEPENDENT = {
     "conditional_flip": lambda: slt.ConditionalFlip(p=1, when_any=[[{"mask": 1, "labels": [1]}]]),
-    # It does not support distance maps, keypoints and bounding boxes (see test_conditional_flip_and_tps.py)
+    # It does not support distance maps (see test_conditional_flip_and_tps.py)
     "tps": lambda: slt.ThinPlateSpline(p=1, grid_sizes=(3,), magnitude=0.2),
 }
 

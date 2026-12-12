@@ -14,6 +14,7 @@ It has OpenCV in its back-end and gives PyTorch tensors.
 Features
 --------
 * One container for all the items of a sample, with clear errors for what a transform cannot handle.
+* Elastic transforms (thin-plate spline) for images, masks, keypoints and bounding boxes.
 * Geometric transformations fusion: a series of them is applied as one warp.
 * Serialization of pipelines to JSON and YAML for reproducibility.
 * Support of any Computer Vision task.
@@ -57,3 +58,4 @@ You can also fetch the most fresh changes from our GitHub repository:
    Distance_maps
    Keypoints
    Bounding_boxes
+   Elastic_transforms

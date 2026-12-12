@@ -209,9 +209,6 @@ def _build(cls, name, value, kwargs):
 def _augment(obj, seed):
     random.seed(seed)
     data = _data(channels=1 if isinstance(obj, slt.IntensityRemap) else 3)
-    if isinstance(obj, slt.ThinPlateSpline):
-        # It does not support keypoints
-        data = slc.DataContainer(data.data[:2], "IM")
     if isinstance(obj, slc.Stream):
         return obj(data, return_torch=False)
     return obj(data)

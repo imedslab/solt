@@ -6,7 +6,7 @@ import pytest
 import solt.core as slc
 import solt.transforms as slt
 import solt.utils as slu
-from solt.utils import tps_backward_map
+from solt.utils import tps_backward_map, tps_forward_points
 
 # ConditionalFlip
 
@@ -359,12 +359,11 @@ def test_two_control_points_per_side_work_without_fix_border():
 @pytest.mark.parametrize(
     "item, fmt, message",
     [
-        (slc.Keypoints(np.array([[1.0, 1.0]]), 40, 50), "P", "keypoints"),
-        (slc.BoundingBoxes(np.array([[1.0, 1.0, 5.0, 5.0]]), 40, 50), "B", "bounding boxes"),
         (np.zeros((40, 50), np.float32), "D", "distance maps"),
     ],
 )
 def test_unsupported_items_raise(item, fmt, message):
+    # Only the distance maps are not supported: the distances change under the warp
     with pytest.raises(NotImplementedError, match=message):
         _tps()(slc.DataContainer((_image(), item), "I" + fmt))
 
@@ -379,3 +378,194 @@ def test_data_indices_are_respected():
     res = _tps(data_indices=(1,))(slc.DataContainer((img, img.copy()), "II"), return_torch=False).data
     np.testing.assert_array_equal(res[0], img)
     assert not np.array_equal(res[1], img)
+
+
+# Keypoints and bounding boxes
+
+
+def _blob(shape, x, y, sigma=1.0):
+    """A uint8 image with one bright Gaussian blob, and its centroid, which is found by ``_centroid``."""
+    yy, xx = np.mgrid[: shape[0], : shape[1]]
+    return (255 * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * sigma**2))).astype(np.uint8)
+
+
+def _centroid(img):
+    weights = img.astype(np.float64).reshape(img.shape[:2])
+    yy, xx = np.mgrid[: weights.shape[0], : weights.shape[1]]
+    return np.array([(weights * xx).sum(), (weights * yy).sum()]) / weights.sum()
+
+
+def _control_points(trf, h, w, seed=0):
+    random.seed(seed)
+    trf(slc.DataContainer((np.zeros((h, w), np.uint8),), "I"))
+    return trf.state_dict["src"], trf.state_dict["dst"]
+
+
+def test_forward_points_move_the_control_points_to_where_they_go():
+    src, dst = _control_points(_tps(grid_sizes=(4,), magnitude=0.3), 60, 80)
+    np.testing.assert_allclose(tps_forward_points(src, dst, src), dst, atol=1e-6)
+
+
+def test_forward_points_of_still_control_points_do_not_move():
+    xs, ys = np.meshgrid(np.linspace(0, 79, 4), np.linspace(0, 59, 4))
+    pts = np.stack([xs.ravel(), ys.ravel()], 1)
+    points = np.random.RandomState(0).uniform([-10, -10], [90, 70], (50, 2))
+    np.testing.assert_allclose(tps_forward_points(pts, pts, points), points, atol=1e-6)
+
+
+def test_forward_points_are_the_inverse_of_the_backward_spline_of_the_image():
+    h, w = 60, 80
+    src, dst = _control_points(_tps(grid_sizes=(5,), magnitude=0.3), h, w, seed=3)
+    points = np.random.RandomState(1).uniform([2, 2], [w - 3, h - 3], (40, 2))
+    moved = tps_forward_points(src, dst, points)
+    map_x, map_y = tps_backward_map(src, dst, h, w, step=1)
+    # The pixel, where a point went to, takes its value from the point (the maps are sampled at the nearest pixels)
+    ix, iy = np.rint(moved).astype(int), np.rint(moved[:, ::-1]).astype(int)
+    inside = (ix[:, 0] >= 0) & (ix[:, 0] < w) & (iy[:, 0] >= 0) & (iy[:, 0] < h)
+    back = np.stack([map_x[ix[:, 1], ix[:, 0]], map_y[ix[:, 1], ix[:, 0]]], 1)[inside]
+    assert inside.sum() > 30
+    assert np.abs(back - points[inside]).max() < 1.0
+
+
+def test_forward_points_empty_and_not_converged():
+    src, dst = _control_points(_tps(grid_sizes=(4,), magnitude=0.3), 60, 80)
+    assert tps_forward_points(src, dst, np.zeros((0, 2))).shape == (0, 2)
+    points = np.array([[10.0, 10.0], [40.0, 30.0]])
+    # Without iterations nothing converges, so the estimate of the spline fitted forward is used: it is close
+    rough = tps_forward_points(src, dst, points, iterations=0)
+    exact = tps_forward_points(src, dst, points)
+    assert np.isfinite(rough).all() and np.abs(rough - exact).max() < 4.0
+    assert np.abs(rough - exact).max() > 1e-6
+
+
+def test_forward_points_survive_a_folding_warp():
+    src = np.array([[0, 0], [20, 0], [0, 20], [20, 20], [10, 10], [10, 0], [0, 10], [20, 10], [10, 20]], float)
+    dst = src.copy()
+    dst[4] = [30, 10]  # the centre jumps over the right edge: the warp folds
+    moved = tps_forward_points(src, dst, np.array([[10.0, 10.0], [5.0, 5.0], [15.0, 12.0]]))
+    assert moved.shape == (3, 2) and np.isfinite(moved).all()
+
+
+@pytest.mark.parametrize("seed", range(6))
+@pytest.mark.parametrize("grid", [3, 5])
+def test_keypoints_follow_the_content_of_the_image(seed, grid):
+    h, w = 64, 80
+    rng = np.random.RandomState(seed)
+    x, y = rng.uniform(15, w - 15), rng.uniform(15, h - 15)
+    img = _blob((h, w), x, y)
+    random.seed(seed)
+    pts = slc.Keypoints(np.array([[x, y]]), h, w)
+    res_img, res_pts = _tps(grid_sizes=(grid,), magnitude=0.35)(slc.DataContainer((img, pts), "IP"), return_torch=False).data
+    assert (res_pts.height, res_pts.width) == (h, w)
+    np.testing.assert_allclose(res_pts.data[0], _centroid(res_img), atol=1.0)
+
+
+def test_keypoints_move_with_the_mask_too():
+    h, w = 64, 80
+    mask = np.zeros((h, w), np.uint8)
+    mask[20:30, 30:40] = 1
+    random.seed(1)
+    pts = slc.Keypoints(np.array([[34.5, 24.5]]), h, w)
+    _, res_mask, res_pts = _tps(grid_sizes=(4,), magnitude=0.4)(
+        slc.DataContainer((_image((h, w, 3)), mask, pts), "IMP"), return_torch=False
+    ).data
+    assert (res_mask[..., 0] if res_mask.ndim == 3 else res_mask)[int(round(res_pts.data[0, 1])), int(round(res_pts.data[0, 0]))] == 1
+
+
+@pytest.mark.parametrize("dtype", [np.int32, np.int64, np.float32, np.float64])
+def test_keypoints_of_any_numeric_dtype_are_accepted_and_the_input_is_not_modified(dtype):
+    pts_data = np.array([[10, 12], [40, 30]], dtype=dtype)
+    before = pts_data.copy()
+    pts = slc.Keypoints(pts_data, 40, 50)
+    res = _tps(magnitude=0.4)(slc.DataContainer((_image(), pts), "IP"), return_torch=False).data[1]
+    np.testing.assert_array_equal(pts_data, before)
+    assert res.data.dtype == np.float64 and res.data.shape == (2, 2)
+    assert (res.height, res.width) == (40, 50)
+
+
+def test_keypoints_are_unchanged_with_zero_magnitude_and_pinned_on_the_border():
+    pts = slc.Keypoints(np.array([[0.0, 10.0], [49.0, 20.0], [25.0, 0.0], [25.0, 39.0], [10.0, 10.0]]), 40, 50)
+    res = _tps(magnitude=0)(slc.DataContainer((_image(), pts), "IP"), return_torch=False).data[1]
+    np.testing.assert_allclose(res.data, pts.data, atol=1e-6)
+    random.seed(2)
+    res = _tps(magnitude=0.45, grid_sizes=(5,))(slc.DataContainer((_image(), pts), "IP"), return_torch=False).data[1]
+    np.testing.assert_allclose(res.data[:4], pts.data[:4], atol=1e-2)  # the edges are pinned up to a hundredth
+    assert np.abs(res.data[4] - pts.data[4]).max() > 0.1
+
+
+def test_empty_keypoints_and_keypoints_outside_of_the_image():
+    empty = slc.Keypoints(np.zeros((0, 2)), 40, 50)
+    res = _tps()(slc.DataContainer((_image(), empty), "IP"), return_torch=False).data[1]
+    assert res.data.shape == (0, 2)
+    outside = slc.Keypoints(np.array([[-5.0, -5.0], [70.0, 50.0]]), 40, 50)
+    res = _tps()(slc.DataContainer((_image(), outside), "IP"), return_torch=False).data[1]
+    assert np.isfinite(res.data).all()
+
+
+def test_keypoints_without_an_image_in_the_container():
+    pts = slc.Keypoints(np.array([[10.0, 12.0]]), 40, 50)
+    res = _tps(magnitude=0.4)(slc.DataContainer((pts,), "P"), return_torch=False).data[0]
+    assert res.data.shape == (1, 2)
+
+
+def test_data_indices_leave_the_keypoints_alone():
+    pts = slc.Keypoints(np.array([[10.0, 12.0]]), 40, 50)
+    res = _tps(magnitude=0.4, data_indices=(0,))(slc.DataContainer((_image(), pts), "IP"), return_torch=False).data[1]
+    np.testing.assert_array_equal(res.data, pts.data)
+
+
+def _rectangle_mask(shape, x0, y0, x1, y1):
+    mask = np.zeros(shape, np.uint8)
+    mask[y0:y1, x0:x1] = 1
+    return mask
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_boxes_enclose_the_warped_mask_of_the_box(seed):
+    h, w = 64, 80
+    x0, y0, x1, y1 = 20, 14, 52, 44
+    mask = _rectangle_mask((h, w), x0, y0, x1, y1)
+    random.seed(seed)
+    boxes = slc.BoundingBoxes(np.array([[x0, y0, x1, y1]], float), h, w, labels=[1])
+    _, res_mask, res_boxes = _tps(grid_sizes=(4,), magnitude=0.4)(
+        slc.DataContainer((_image((h, w, 3)), mask, boxes), "IMB"), return_torch=False
+    ).data
+    ys, xs = np.nonzero(res_mask.reshape(h, w))
+    expected = np.array([xs.min(), ys.min(), xs.max() + 1, ys.max() + 1], float)
+    assert len(res_boxes) == 1 and list(res_boxes.labels) == [1]
+    # The box encloses the warped rectangle, and is not much larger than it
+    assert (res_boxes.data[0, :2] <= expected[:2] + 1.5).all() and (res_boxes.data[0, 2:] >= expected[2:] - 1.5).all()
+    np.testing.assert_allclose(res_boxes.data[0], expected, atol=2.5)
+
+
+def test_boxes_are_unchanged_with_zero_magnitude_and_the_frame_is_kept():
+    boxes = slc.BoundingBoxes(np.array([[5.0, 6.0, 30.0, 25.0], [10.0, 10.0, 20.0, 30.0]]), 40, 50, labels=[1, 2])
+    res = _tps(magnitude=0)(slc.DataContainer((_image(), boxes), "IB"), return_torch=False).data[1]
+    np.testing.assert_allclose(res.data, boxes.data, atol=1e-5)
+    assert (res.height, res.width) == (40, 50) and list(res.labels) == [1, 2]
+
+
+def test_empty_boxes_and_boxes_in_a_stream_with_torch_output():
+    empty = slc.BoundingBoxes(np.zeros((0, 4)), 40, 50, labels=[])
+    res = _tps()(slc.DataContainer((_image(), empty), "IB"), return_torch=False).data[1]
+    assert len(res) == 0
+    boxes = slc.BoundingBoxes(np.array([[5.0, 6.0, 30.0, 25.0]]), 40, 50, labels=[3])
+    random.seed(0)
+    out = slc.Stream([_tps(p=1, magnitude=0.3)])(slc.DataContainer((_image(), boxes), "IB"))
+    assert out["bboxes"][0]["boxes"].shape == (1, 4) if isinstance(out["bboxes"], list) else True
+
+
+def test_corners_alone_would_not_enclose_the_warped_box():
+    # The reason of moving the whole outline: a bent edge bulges out of the box of the moved corners
+    h, w = 64, 80
+    boxes = np.array([[10.0, 10.0, 70.0, 54.0]])
+    random.seed(4)
+    trf = _tps(grid_sizes=(5,), magnitude=0.45)
+    trf(slc.DataContainer((np.zeros((h, w), np.uint8),), "I"))
+    outline = trf._box_outline(boxes)
+    corners = outline[:, [0, 16, 32, 48]]
+    moved_outline = trf._apply_pts(slc.Keypoints(outline.reshape(-1, 2) - 0.5, h, w), {}).data + 0.5
+    moved_corners = trf._apply_pts(slc.Keypoints(corners.reshape(-1, 2) - 0.5, h, w), {}).data + 0.5
+    assert moved_outline.min(0).tolist() <= moved_corners.min(0).tolist()
+    assert (moved_outline.max(0) >= moved_corners.max(0)).all()
+    assert (moved_outline.max(0) - moved_outline.min(0) > moved_corners.max(0) - moved_corners.min(0) + 1e-3).any()
