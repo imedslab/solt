@@ -392,3 +392,21 @@ def test_to_torch_rejects_the_output_of_a_transform_which_gives_a_side_of_one_pi
 
     with pytest.raises(ValueError, match="at least 2 pixels"):
         trf({"image": np.zeros((5, 5, 3), np.uint8)})
+
+
+@pytest.mark.parametrize("shape", [(8, 8), (8, 8, 3)], ids=["hw", "hwc"])
+@pytest.mark.parametrize(
+    "trf",
+    [
+        slt.Rotate(angle_range=(30, 30), p=1),
+        slt.Shear(range_x=(0.1, 0.1), p=1),
+        slt.Scale(range_x=(1.2, 1.2), p=1),
+        slt.Translate(range_x=(2, 2), p=1),
+        slt.Projection(v_range=(0.002, 0.002), p=1),
+        slt.Rotate90(k=1, p=1),
+    ],
+    ids=lambda trf: type(trf).__name__,
+)
+def test_matrix_transforms_reject_uint32_masks(trf, shape):
+    with pytest.raises(TypeError, match=r"\buint32\b"):
+        trf({"mask": np.zeros(shape, np.uint32)})

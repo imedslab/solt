@@ -281,13 +281,6 @@ def test_salt_and_pepper_rejects_images_of_unsupported_types(dtype):
         slt.SaltAndPepper(p=1)({"image": img})
 
 
-@pytest.mark.parametrize("shape", [(SIZE, SIZE), (SIZE, SIZE, 3)], ids=["hw", "hwc"])
-@pytest.mark.parametrize("name", list(WARPS))
-def test_matrix_transform_rejects_uint32_masks(name, shape):
-    with pytest.raises(TypeError, match=r"\buint32\b"):
-        _apply(name, {"mask": _mask(shape, np.uint32)})
-
-
 @pytest.mark.parametrize("shape", [(SIZE, SIZE), (SIZE, SIZE, 1)], ids=["hw", "hwc"])
 @pytest.mark.parametrize("name", list(TRANSFORMS))
 def test_uint16_mask_values_are_exact(name, shape):
