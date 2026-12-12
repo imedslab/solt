@@ -115,7 +115,7 @@ def test_different_interpolations_per_item_per_transform(img_6x6, transform_sett
 
 
 @pytest.mark.parametrize("resize_to", [(16, 12), 20, None])
-@pytest.mark.parametrize("mask_shape", [(40, 30), (40, 30, 5)])
+@pytest.mark.parametrize("mask_shape", [(40, 30), (40, 30, 3)])
 def test_random_resized_crop_img_mask(resize_to, mask_shape):
     img = np.random.randint(0, 255, (40, 30, 3), dtype=np.uint8)
     mask = np.random.randint(0, 3, mask_shape, dtype=np.uint8)

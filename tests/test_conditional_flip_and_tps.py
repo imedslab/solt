@@ -109,8 +109,8 @@ def test_does_not_modify_the_input_and_keypoints_are_flipped_with_the_image():
 
 def test_multichannel_masks_are_checked_over_every_channel():
     img = np.zeros((6, 8, 3), np.uint8)
-    mask = np.zeros((6, 8, 4), np.uint8)
-    mask[0, 0, 3] = 2
+    mask = np.zeros((6, 8, 3), np.uint8)
+    mask[0, 0, 2] = 2
     assert _flip(when_any=[[{"mask": 1, "labels": [2]}]]).holds(slc.DataContainer((img, mask), "IM"))
 
 
@@ -246,7 +246,7 @@ def test_images_keep_size_dtype_and_channels(dtype, shape):
 
 
 @pytest.mark.parametrize("dtype", [np.uint8, np.int32, np.int64, np.float32, np.bool_])
-@pytest.mark.parametrize("shape", [(40, 50), (40, 50, 1), (40, 50, 7)])
+@pytest.mark.parametrize("shape", [(40, 50), (40, 50, 1), (40, 50, 3)])
 def test_masks_keep_dtype_shape_and_labels(dtype, shape):
     rng = np.random.RandomState(2)
     mask = (rng.randint(0, 4, shape) * 1000003).astype(dtype) if dtype != np.bool_ else rng.rand(*shape) > 0.5

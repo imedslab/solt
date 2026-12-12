@@ -344,9 +344,8 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
 
     def _warp_in_groups(self, warp, img: np.ndarray, settings: dict):
         """
-        Warps the image or mask in groups of at most 4 channels, since OpenCV gives wrong values (and fails for the
-        bicubic interpolation) with more channels. A group never has exactly 2 channels, which OpenCV 5.0.0 warps
-        wrongly: they are warped one by one. Raises ``TypeError``, if OpenCV cannot warp the data.
+        Warps the image or mask. Data with exactly 2 channels, which OpenCV 5.0.0 warps wrongly, is warped one channel
+        at a time (the containers have at most 3 channels). Raises ``TypeError``, if OpenCV cannot warp the data.
 
         """
 
@@ -377,16 +376,9 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
 
         if img.ndim == 2:
             return apply(img)
-        groups = []
-        for start in range(0, img.shape[2], 4):
-            stop = min(start + 4, img.shape[2])
-            if stop - start == 2:
-                groups.extend([(start, start + 1), (start + 1, stop)])
-            else:
-                groups.append((start, stop))
-        if len(groups) == 1:
-            return apply(img)
-        return np.concatenate([apply(img[:, :, start:stop]) for start, stop in groups], axis=2)
+        if img.shape[2] == 2:
+            return np.concatenate([apply(img[:, :, :1]), apply(img[:, :, 1:])], axis=2)
+        return apply(img)
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):

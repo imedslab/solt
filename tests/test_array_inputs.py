@@ -340,7 +340,7 @@ def test_jpeg_compression_accepts_supported_numbers_of_channels(channels):
 # --- Shapes of masks ----------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("channels", [1, 3, 5])
+@pytest.mark.parametrize("channels", [1, 2, 3])
 @pytest.mark.parametrize("name", list(TRANSFORMS))
 def test_mask_keeps_its_channel_axis(name, channels):
     mask = _mask((SIZE, SIZE, channels))

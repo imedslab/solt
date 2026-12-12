@@ -57,7 +57,8 @@ img_aug, mask_aug = stream({'image': img, 'mask': mask}, return_torch=False).dat
 ## Image channels and distance maps
 
 Images have 1 or 3 channels: `HxW`, `HxWx1` or `HxWx3`. Any other number of channels raises a `ValueError`.
-Masks can have any number of channels.
+Masks have at most 3 channels (`HxW`, `HxWx1`, `HxWx2` or `HxWx3`) and can be of any numeric dtype; more channels raise
+a `ValueError`, so pass them as separate masks (`'M'` items).
 
 The height and the width of every item (images, masks, distance maps and the frame of keypoints and boxes) must be
 at least 2 pixels. Images with a side of 1 pixel are not supported and raise a `ValueError`. The same applies to the

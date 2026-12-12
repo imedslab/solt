@@ -68,9 +68,10 @@ class DataContainer(object):
         Data items stored in a tuple. Images, masks and distance maps must be ``numpy.ndarray`` objects. Images are
         ``HxW``, ``HxWx1`` or ``HxWx3`` arrays (1 or 3 channels, other numbers raise ``ValueError``) of the dtype
         ``uint8`` or ``uint16`` (``solt.constants.ALLOWED_IMAGE_DTYPES``), other dtypes (e.g. ``bool``, ``int16``,
-        ``float32``) raise ``TypeError``. Masks are ``HxW`` or ``HxWxC`` arrays of any numeric dtype and any
-        number of channels. Distance maps are floating point ``HxW`` or ``HxWx1`` arrays, i.e. they have exactly
-        one channel: pass every label as a separate distance map (``'D'`` item).
+        ``float32``) raise ``TypeError``. Masks are ``HxW`` or ``HxWxC`` arrays of any numeric dtype with at most 3
+        channels (more raise ``ValueError``: pass them as separate masks). Distance maps are floating point ``HxW`` or
+        ``HxWx1`` arrays, i.e. they have exactly one channel: pass every label as a separate distance map (``'D'``
+        item).
         The height and the width of every item (and of the frame of keypoints and boxes) must be at least 2 pixels.
     fmt : str
         Data format. Example: 'IMMM' - image and three masks. See ``solt.constants.ALLOWED_TYPES``.
@@ -237,6 +238,11 @@ class DataContainer(object):
                     raise ValueError(
                         f"DataContainer: {name} must have 1 or 3 channels (HxW, HxWx1 or HxWx3), got {channels} "
                         f"(shape {obj.shape})"
+                    )
+                if t == "M" and channels > 3:
+                    raise ValueError(
+                        f"DataContainer: {name} must have at most 3 channels (HxW, HxWx1, HxWx2 or HxWx3), got "
+                        f"{channels} (shape {obj.shape}); pass the channels as separate masks ('M' items)"
                     )
                 if t == "D" and channels != 1:
                     raise ValueError(

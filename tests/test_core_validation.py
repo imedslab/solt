@@ -298,9 +298,17 @@ def test_distance_map_with_many_channels_is_rejected(channels, entry):
     _check(e, "DataContainer: distance_map must have 1 channel", f"got {channels}", str(dmap.shape), "'D' item")
 
 
-@pytest.mark.parametrize("channels", [1, 2, 3, 5, 9])
-def test_mask_with_any_number_of_channels_is_accepted(channels):
+@pytest.mark.parametrize("channels", [1, 2, 3])
+def test_mask_with_up_to_3_channels_is_accepted(channels):
     assert slc.DataContainer((np.zeros((6, 7, channels), np.uint8),), "M").data[0].shape == (6, 7, channels)
+
+
+@pytest.mark.parametrize("channels", [4, 5, 9])
+def test_mask_with_more_than_3_channels_is_rejected(channels):
+    mask = np.zeros((6, 7, channels), np.uint8)
+    with pytest.raises(ValueError) as e:
+        slc.DataContainer((mask,), "M")
+    _check(e, "DataContainer: mask must have at most 3 channels", f"got {channels}", str(mask.shape), "'M' items")
 
 
 

@@ -34,21 +34,6 @@ def _to_int(value):
     return int(value) if isinstance(value, numbers.Integral) else value
 
 
-def _resize(img, resize_to, interpolation):
-    """Resizes the image or mask. Data with more than 4 channels is resized in groups of 4 channels: OpenCV fails to
-    resize more than 4 channels with the area interpolation (images have 1 or 3 channels, only masks can have more)."""
-    if img.ndim == 3 and img.shape[2] > 4:
-        groups = [img[:, :, i : i + 4] for i in range(0, img.shape[2], 4)]
-        return np.concatenate(
-            [
-                cv2.resize(group, resize_to, interpolation=interpolation).reshape(*resize_to[::-1], -1)
-                for group in groups
-            ],
-            axis=2,
-        )
-    return cv2.resize(img, resize_to, interpolation=interpolation)
-
-
 def _signed(pts_data):
     """Returns the coordinates in a type, which is wide enough for the arithmetic of the transforms, so that the
     integer types (8 and 16 bit ones, unsigned ones) do not overflow or wrap around.
@@ -132,7 +117,7 @@ class Flip(BaseTransform):
         return self._flip(img)
 
     def _flip(self, arr: np.ndarray):
-        # NumPy keeps the shape and the type of any array (bool, int64, float16, many channels), unlike OpenCV
+        # NumPy keeps the shape and the type of any array (bool, int64, float16), unlike OpenCV
         if self.axis == 0:
             return np.ascontiguousarray(arr[::-1, ...])
         elif self.axis == 1:
@@ -462,7 +447,7 @@ class Resize(BaseTransform, InterpolationPropertyHolder):
 
         resize_to = self._handle_resize(img.shape[0], img.shape[1])
 
-        return _resize(img, resize_to, interp)
+        return cv2.resize(img, resize_to, interpolation=interp)
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
@@ -694,7 +679,7 @@ class RandomResizedCrop(BaseTransform, InterpolationPropertyHolder):
         if settings["interpolation"][1] == "strict":
             interp = ALLOWED_INTERPOLATIONS[settings["interpolation"][0]]
 
-        return _resize(img, self.resize_to, interp)
+        return cv2.resize(img, self.resize_to, interpolation=interp)
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):
