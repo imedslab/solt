@@ -7,19 +7,21 @@
 [![DOI](https://zenodo.org/badge/143310844.svg)](https://zenodo.org/badge/latestdoi/143310844)
 
 ## Description
-A data augmentation library for Deep Learning that supports images, segmentation masks, distance maps
-(e.g. signed distance fields), keypoints, bounding boxes, and labels. 
-Furthermore, SOLT is fast and has OpenCV in its backend. 
+A data augmentation library for Deep Learning that treats a training sample as a whole: images, segmentation masks,
+distance maps (e.g. signed distance fields), keypoints, bounding boxes, and labels go through the same pipeline
+together, and every transform keeps them consistent with each other. OpenCV is in its backend, and the result
+is ready for PyTorch.
 Full auto-generated docs and examples are available at [https://imedslab.github.io/solt/](https://imedslab.github.io/solt/).
 
 ## Features
 
-- Support of Images, masks, distance maps, keypoints, and bounding boxes for all the transforms (including multiple items at the time)
-- Fast and PyTorch-integrated
-- Convenient and flexible serialization API
-- Excellent documentation
-- Easy to extend
-- 100% Code coverage
+- Images, masks, distance maps, keypoints, bounding boxes and labels, several of each at the same time, in one container.
+  A transform that cannot handle an item type raises a clear error instead of silently leaving it out of sync
+- Pipelines: streams, random selection of transforms, and fusion of consecutive geometric transforms into one warp
+- Serialization of the whole pipeline to JSON and YAML, and back
+- Tensors for PyTorch out of the box, safe for the `DataLoader` workers
+- Error messages, which name the argument and the value
+- Documentation with runnable notebooks, easy to extend, 100% code coverage
 
 ## Examples
 Images:
@@ -125,34 +127,6 @@ You can fetch the most fresh changes from this repository:
 ```
 pip install git+https://github.com/imedslab/solt
 ```
-
-## Benchmark
-
-**The numbers below are old: they were measured with solt 0.1.9, albumentations 0.4.3, torchvision 0.5.0, Augmentor
-0.2.8 and Python 3.7. They have not been re-measured with the current versions of the libraries, and the benchmark code
-has changed since (it now makes all the libraries do the same work), so do not compare them with a new run.**
-
-We propose a fair benchmark based on the refactored version of the one proposed by albumentations 
-team. Still, here, we also convert the results into a PyTorch tensor and do the ImageNet normalization. The
-following numbers (measured with solt 0.1.9) show the comparison between 
-the libraries (number of images per second, the higher - the better):
-
-|                |albumentations<br><small>0.4.3</small>|torchvision (Pillow-SIMD backend)<br><small>0.5.0</small>|augmentor<br><small>0.2.8</small>|solt<br><small>0.1.9</small>|
-|----------------|:------------------------------------:|:-------------------------------------------------------:|:-------------------------------:|:--------------------------:|
-|HorizontalFlip  |                 2253                 |                          2549                           |              2561               |          **3530**          |
-|VerticalFlip    |                 2380                 |                          2557                           |              2572               |          **3740**          |
-|RotateAny       |                 1479                 |                          1389                           |               670               |          **2070**          |
-|Crop224         |                 2566                 |                          1966                           |              1981               |          **4281**          |
-|Crop128         |                 5467                 |                          5738                           |              5720               |          **7186**          |
-|Crop64          |                 9285                 |                          9112                           |              9049               |         **10345**          |
-|Crop32          |                11979                 |                          10550                          |              10607              |         **12348**          |
-|Pad300          |                 1642                 |                           109                           |                -                |          **2631**          |
-|VHFlipRotateCrop|                 1574                 |                          1334                           |               616               |          **1889**          |
-|HFlipCrop       |                 2391                 |                          1943                           |              1917               |          **3572**          |
-
-Python and library versions of these measurements: Python 3.7.0 (default, Oct  9 2018, 10:31:47) [GCC 7.3.0], numpy 1.18.1, pillow-simd 7.0.0.post3, opencv-python 4.2.0.32, scikit-image 0.16.2, scipy 1.4.1.
-
-The code was run on AMD Threadripper 1900. Please find the details about the benchmark and how to run it with the current versions [here](BENCHMARK.md).
 
 ## How to contribute
 Follow the guidelines described [here](CONTRIBUTING.md). 

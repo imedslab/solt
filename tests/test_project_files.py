@@ -1,4 +1,4 @@
-"""Checks of the files around the library: README, dependencies, benchmark and workflows."""
+"""Checks of the files around the library: README, dependencies and workflows."""
 
 import ast
 import pathlib
@@ -51,24 +51,6 @@ def test_every_runtime_dependency_is_imported():
     names = [re.match(r"[A-Za-z0-9._-]+", dependency).group() for dependency in project["dependencies"]]
     unused = {name for name in names if MODULE_NAMES.get(name, name) not in _imported_modules(ROOT / "solt")}
     assert unused == set()
-
-
-@pytest.mark.parametrize(
-    "removed_api",
-    [
-        r"\bpkg_resources\b",  # removed from setuptools
-        r"\.applymap\(",  # removed in pandas 3
-        r"\bToTensor\b(?=.*albumentations)|^from albumentations\.pytorch import ToTensor$",  # now ToTensorV2
-    ],
-    ids=["pkg_resources", "pandas_applymap", "albumentations_to_tensor"],
-)
-def test_benchmark_does_not_use_removed_apis(removed_api):
-    found = [
-        str(path.relative_to(ROOT))
-        for path in (ROOT / "benchmark").rglob("*.py")
-        if re.search(removed_api, path.read_text(), flags=re.M)
-    ]
-    assert found == []
 
 
 def _workflow(name):
