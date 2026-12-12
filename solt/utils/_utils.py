@@ -298,14 +298,8 @@ def distance_map_handler(method):
 def mask_handler(method):
     """Decorator for the ``_apply_mask`` methods of transforms, which process masks with OpenCV.
 
-    It makes sure that the result has the same dtype and the same number of dimensions as the input:
-
-    * ``bool`` masks are processed as ``uint8``, ``float16`` ones as ``float32``.
-    * ``int64`` masks are processed as ``int32``, the widest integers of OpenCV. Values outside of its range raise
-      ``ValueError``, so they cannot get silently corrupted.
-    * A channel axis of size 1, which OpenCV drops, is restored.
-
-    The interpolation must be the nearest one, so that no new values are created.
+    OpenCV drops the channel axis of size 1 of an ``HxWx1`` array, so this restores it: the result has the same number
+    of dimensions as the input.
 
     Parameters
     ----------
@@ -317,25 +311,13 @@ def mask_handler(method):
         Result
 
     """
-    processed_as = {np.dtype(bool): np.uint8, np.dtype(np.float16): np.float32, np.dtype(np.int64): np.int32}
 
     @wraps(method)
     def wrapper(self, mask, settings):
-        dtype = mask.dtype
-        if dtype == np.int64 and mask.size:
-            info = np.iinfo(np.int32)
-            if mask.min() < info.min or mask.max() > info.max:
-                raise ValueError(
-                    f"{method.__name__}: values of int64 masks must be in the int32 range for this transform, "
-                    f"got [{mask.min()}, {mask.max()}]"
-                )
-        if dtype in processed_as:
-            mask = mask.astype(processed_as[dtype])
-
         res = method(self, mask, settings)
         if mask.ndim == 3 and res.ndim == 2:
             res = res[:, :, np.newaxis]
-        return res.astype(dtype, copy=False)
+        return res
 
     return wrapper
 

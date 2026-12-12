@@ -6,7 +6,13 @@ import numbers
 import numpy as np
 import torch
 
-from solt.constants import ALLOWED_IMAGE_DTYPES, ALLOWED_INTERPOLATIONS, ALLOWED_PADDINGS, ALLOWED_TYPES
+from solt.constants import (
+    ALLOWED_IMAGE_DTYPES,
+    ALLOWED_MASK_DTYPES,
+    ALLOWED_INTERPOLATIONS,
+    ALLOWED_PADDINGS,
+    ALLOWED_TYPES,
+)
 from solt.utils import validate_parameter
 
 from ._annotations import BoundingBoxes, Keypoints
@@ -68,8 +74,10 @@ class DataContainer(object):
         Data items stored in a tuple. Images, masks and distance maps must be ``numpy.ndarray`` objects. Images are
         ``HxW``, ``HxWx1`` or ``HxWx3`` arrays (1 or 3 channels, other numbers raise ``ValueError``) of the dtype
         ``uint8`` or ``uint16`` (``solt.constants.ALLOWED_IMAGE_DTYPES``), other dtypes (e.g. ``bool``, ``int16``,
-        ``float32``) raise ``TypeError``. Masks are ``HxW`` or ``HxWxC`` arrays of any numeric dtype with at most 3
-        channels (more raise ``ValueError``: pass them as separate masks). Distance maps are floating point ``HxW`` or
+        ``float32``) raise ``TypeError``. Masks are ``HxW`` or ``HxWx1`` arrays of the dtype ``uint8`` or ``uint16``
+        (``solt.constants.ALLOWED_MASK_DTYPES``), i.e. they have one channel with up to 255 or 65535 classes: other
+        dtypes raise ``TypeError`` and other numbers of channels ``ValueError`` (pass every channel as a separate
+        mask). Distance maps are floating point ``HxW`` or
         ``HxWx1`` arrays, i.e. they have exactly one channel: pass every label as a separate distance map (``'D'``
         item).
         The height and the width of every item (and of the frame of keypoints and boxes) must be at least 2 pixels.
@@ -224,6 +232,10 @@ class DataContainer(object):
                     raise TypeError(
                         f"DataContainer: {name} must have one of the dtypes {_IMAGE_DTYPE_NAMES}, got {obj.dtype.name}"
                     )
+                if t == "M" and obj.dtype not in ALLOWED_MASK_DTYPES:
+                    raise TypeError(
+                        f"DataContainer: {name} must have one of the dtypes {_IMAGE_DTYPE_NAMES}, got {obj.dtype.name}"
+                    )
                 if t == "D" and not np.issubdtype(obj.dtype, np.floating):
                     raise TypeError(
                         f"DataContainer: {name} must be a floating point numpy.ndarray, got {obj.dtype.name}"
@@ -239,10 +251,10 @@ class DataContainer(object):
                         f"DataContainer: {name} must have 1 or 3 channels (HxW, HxWx1 or HxWx3), got {channels} "
                         f"(shape {obj.shape})"
                     )
-                if t == "M" and channels > 3:
+                if t == "M" and channels != 1:
                     raise ValueError(
-                        f"DataContainer: {name} must have at most 3 channels (HxW, HxWx1, HxWx2 or HxWx3), got "
-                        f"{channels} (shape {obj.shape}); pass the channels as separate masks ('M' items)"
+                        f"DataContainer: {name} must have 1 channel (HxW or HxWx1), got {channels} "
+                        f"(shape {obj.shape}); pass every channel as a separate mask ('M' item)"
                     )
                 if t == "D" and channels != 1:
                     raise ValueError(
@@ -505,10 +517,10 @@ class DataContainer(object):
         """
         This method converts the DataContainer Content into a dict or a list PyTorch objects
 
-        Masks and distance maps become ``float32`` tensors: integer ids above ``2**24`` are rounded, and ``uint64``
-        values above ``2**63`` turn negative. The ``data_indices`` of the transforms index the items of the container
-        (all types, in the order of the format), not only the images: for ``'MII'``, ``data_indices=(1,)`` selects
-        the first image.
+        Masks and distance maps become ``float32`` tensors (masks ``1xHxW``): label ids above ``2**24`` would be
+        rounded, but ``uint8`` and ``uint16`` masks are far below. The ``data_indices`` of the transforms index the
+        items of the container (all types, in the order of the format), not only the images: for ``'MII'``,
+        ``data_indices=(1,)`` selects the first image.
 
         Images are converted to ``CxHxW`` tensors in the 0-1 range: ``uint8`` images are divided by 255 and
         ``uint16`` images by 65535.

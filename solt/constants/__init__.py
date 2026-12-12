@@ -10,12 +10,18 @@ Constants module
     Defines the allowed types to be stored in a DataContainer. Can be
     ``'I'`` - image, ``'M'`` - mask, ``'D'`` - distance map (e.g. signed distance field),
     ``'L'`` - labels, ``'P'`` - Keypoints, ``'B'`` - bounding boxes. Images have 1 or 3 channels, and a
-    distance map has exactly one channel (use several ``'D'`` items for several labels).
+    mask and a distance map have exactly one channel (use several ``'M'`` or ``'D'`` items for several channels or
+    labels).
 
 .. data:: ALLOWED_IMAGE_DTYPES
 
     Defines the allowed dtypes of images: ``uint8`` and ``uint16``.
     A ``DataContainer`` raises ``TypeError`` for images of other dtypes.
+
+.. data:: ALLOWED_MASK_DTYPES
+
+    Defines the allowed dtypes of masks: ``uint8`` and ``uint16``, i.e. up to 255 or 65535 classes (or instances) in a
+    single-channel mask. A ``DataContainer`` raises ``TypeError`` for masks of other dtypes.
 
 .. data:: ALLOWED_CROPS
 
@@ -50,6 +56,7 @@ from ._constants import (
     ALLOWED_BLURS,
     ALLOWED_TYPES,
     ALLOWED_IMAGE_DTYPES,
+    ALLOWED_MASK_DTYPES,
     ALLOWED_CROPS,
     ALLOWED_PADDINGS,
     ALLOWED_INTERPOLATIONS,
@@ -62,6 +69,7 @@ __all__ = [
     "ALLOWED_BLURS",
     "ALLOWED_TYPES",
     "ALLOWED_IMAGE_DTYPES",
+    "ALLOWED_MASK_DTYPES",
     "ALLOWED_CROPS",
     "ALLOWED_PADDINGS",
     "ALLOWED_INTERPOLATIONS",

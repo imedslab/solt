@@ -1,4 +1,4 @@
-"""Matrix transforms of the masks with many channels, and of the types, which OpenCV cannot warp."""
+"""Matrix transforms of the masks (uint8 or uint16 with one channel) and their alignment with the images."""
 
 import random
 
@@ -42,80 +42,40 @@ def _data(kind, channels, dtype):
 @pytest.mark.parametrize("optimize_stack", [False, True], ids=["plain", "fused"])
 @pytest.mark.parametrize("padding", ["z", "r"])
 @pytest.mark.parametrize("name", list(MATRIX_TRANSFORMS))
-@pytest.mark.parametrize("channels", [2, 3])
+@pytest.mark.parametrize("shape", [(SIZE, SIZE), (SIZE, SIZE, 1)], ids=["hw", "hw1"])
 @pytest.mark.parametrize("dtype", [np.uint8, np.uint16])
-def test_several_channels_of_masks_are_warped_like_every_channel_alone(dtype, channels, name, padding, optimize_stack):
+def test_masks_are_warped_exactly_and_keep_the_shape_and_dtype(dtype, shape, name, padding, optimize_stack):
     stream = _stream(name, "nearest", padding, optimize_stack)
-    data = _data("mask", channels, dtype)
+    mask = np.random.RandomState(0).randint(1, 200, size=shape).astype(dtype)
 
-    res = _apply(stream, data)
-    expected = np.stack(
-        [_apply(stream, {"mask": data["mask"][:, :, c : c + 1].copy()})[:, :, 0] for c in range(channels)], -1
-    )
+    res = _apply(stream, {"mask": mask})
 
-    assert res.shape == expected.shape
+    assert res.shape == shape
     assert res.dtype == dtype
-    np.testing.assert_array_equal(res, expected)
+    assert set(np.unique(res)) <= set(np.unique(mask)) | {0}
 
 
 @pytest.mark.parametrize("optimize_stack", [False, True], ids=["plain", "fused"])
 @pytest.mark.parametrize("name", list(MATRIX_TRANSFORMS))
-@pytest.mark.parametrize("channels", [2, 3])
 @pytest.mark.parametrize("dtype", [np.uint8, np.uint16])
-@pytest.mark.parametrize("interpolation", ["bilinear", "bicubic"])
-def test_several_channels_of_masks_with_interpolating_item_settings(interpolation, dtype, channels, name, optimize_stack):
-    # OpenCV 5.0.0 warps exactly 2 channels wrongly with the bilinear interpolation: they are warped one by one
-    mask = _data("mask", channels, dtype)["mask"]
-    settings = {0: {"interpolation": interpolation}}
+@pytest.mark.parametrize("channels", [1, 3])
+def test_image_and_a_mask_keep_the_alignment(channels, dtype, name, optimize_stack):
+    mask = _data("mask", 1, dtype)["mask"]
+    img = np.repeat(mask, channels, axis=2)
+    stream = _stream(name, "nearest", "z", optimize_stack)
+    random.seed(1)
 
-    def warp(m):
-        return _apply(_stream(name, "nearest", "z", optimize_stack), slc.DataContainer((m,), "M", settings))
+    res = stream({"image": img, "mask": mask}, return_torch=False).data
 
-    res = warp(mask)
-    expected = np.stack([warp(mask[:, :, c : c + 1].copy())[:, :, 0] for c in range(channels)], -1)
-
-    assert res.shape == expected.shape
-    assert res.dtype == dtype
-    # OpenCV rounds the bicubic results of 8 bit data of different numbers of channels differently, by one level
-    atol = 1 if interpolation == "bicubic" else 0
-    np.testing.assert_allclose(res.astype(int), expected.astype(int), rtol=0, atol=atol)
+    assert res[0].shape[2] == channels
+    for c in range(channels):
+        np.testing.assert_array_equal(res[0][:, :, c], res[1][:, :, 0])
 
 
-def test_three_channel_image_and_a_three_channel_mask_keep_the_alignment():
-    mask = _data("mask", 3, np.uint8)["mask"]
-    data = {"image": mask.copy(), "mask": mask}
+def test_constant_border_of_a_mask_is_zero():
+    mask = np.full((SIZE, SIZE, 1), 100, dtype=np.uint8)
 
-    res = slt.Rotate(angle_range=(30, 30), p=1, interpolation="nearest")(data)
+    res = slt.Rotate(angle_range=(45, 45), p=1, padding="z")({"mask": mask}).data[0]
 
-    np.testing.assert_array_equal(res.data[0], res.data[1])
-
-
-def test_constant_border_of_three_channel_mask_is_zero():
-    img = np.full((SIZE, SIZE, 3), 100, dtype=np.uint8)
-
-    res = slt.Rotate(angle_range=(45, 45), p=1, padding="z")({"mask": img}).data[0]
-
-    assert res.shape == img.shape
+    assert res.shape == mask.shape
     assert (res[0, 0] == 0).all() and (res[SIZE // 2, SIZE // 2] == 100).all()
-
-
-@pytest.mark.parametrize(
-    "dtype, interpolation",
-    [(dtype, i) for dtype in (np.int8, np.int32, np.uint32) for i in ("bilinear", "bicubic")]
-    + [(np.uint32, "nearest"), (np.uint64, "nearest")],
-)
-def test_masks_which_opencv_cannot_warp_raise_a_clear_type_error(dtype, interpolation):
-    mask = np.ones((SIZE, SIZE, 1), dtype)
-    data = slc.DataContainer((mask,), "M", {0: {"interpolation": (interpolation, "strict")}})
-
-    with pytest.raises(TypeError, match=np.dtype(dtype).name):
-        slt.Rotate(angle_range=(30, 30), p=1)(data)
-
-
-@pytest.mark.parametrize("dtype", [np.int8, np.int16, np.int32])
-def test_integer_masks_which_were_warped_by_the_nearest_neighbours_still_are(dtype):
-    mask = np.random.RandomState(0).randint(0, 4, size=(SIZE, SIZE)).astype(dtype)
-
-    res = slt.Rotate(angle_range=(30, 30), p=1)({"mask": mask}).data[0]
-
-    assert res.dtype == dtype and set(np.unique(res)) <= {0, 1, 2, 3}

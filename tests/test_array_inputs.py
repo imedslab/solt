@@ -269,30 +269,6 @@ def test_salt_and_pepper_of_a_uint16_image_uses_the_whole_range():
     assert set(np.unique(res)) == {0, 1000, 65535}
 
 
-# --- Boolean masks ------------------------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("shape", [(SIZE, SIZE), (SIZE, SIZE, 3)], ids=["hw", "hwc"])
-@pytest.mark.parametrize("name", list(TRANSFORMS))
-def test_bool_mask_stays_bool_and_is_transformed_with_nearest_neighbours(name, shape):
-    mask = _mask(shape, n_labels=2)
-
-    res = _apply(name, {"image": _image(name), "mask": mask.astype(bool)}).data[1]
-    expected = _apply(name, {"image": _image(name), "mask": mask}).data[1]
-
-    assert res.dtype == bool
-    np.testing.assert_array_equal(res, expected.astype(bool))
-
-
-def test_bool_mask_is_converted_to_torch_after_a_rotation():
-    mask = _mask(n_labels=2)
-
-    res = _apply("rotate", {"mask": mask.astype(bool)}, return_torch=True)["mask"]
-    expected = _apply("rotate", {"mask": mask}, return_torch=True)["mask"]
-
-    np.testing.assert_array_equal(res.numpy(), expected.numpy())
-
-
 # --- Unsupported types --------------------------------------------------------------------------------------------
 
 
@@ -312,15 +288,16 @@ def test_matrix_transform_rejects_uint32_masks(name, shape):
         _apply(name, {"mask": _mask(shape, np.uint32)})
 
 
-@pytest.mark.parametrize("name", list(SPATIAL) + list(EXACT))
-def test_uint32_mask_values_are_exact_in_other_transforms(name):
-    labels = np.array([0, 7, 2**31 + 5, 2**32 - 1], dtype=np.uint32)
-    indices = _mask(dtype=np.uint8)
+@pytest.mark.parametrize("shape", [(SIZE, SIZE), (SIZE, SIZE, 1)], ids=["hw", "hwc"])
+@pytest.mark.parametrize("name", list(TRANSFORMS))
+def test_uint16_mask_values_are_exact(name, shape):
+    labels = np.array([0, 7, 2**15 + 5, 2**16 - 1], dtype=np.uint16)
+    indices = _mask(shape, dtype=np.uint8)
 
     res = _apply(name, {"image": _image(name), "mask": labels[indices]}).data[1]
     expected = _apply(name, {"image": _image(name), "mask": indices}).data[1]
 
-    assert res.dtype == np.uint32
+    assert res.dtype == np.uint16
     np.testing.assert_array_equal(res, labels[expected])
 
 
@@ -340,75 +317,19 @@ def test_jpeg_compression_accepts_supported_numbers_of_channels(channels):
 # --- Shapes of masks ----------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("channels", [1, 2, 3])
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint16])
 @pytest.mark.parametrize("name", list(TRANSFORMS))
-def test_mask_keeps_its_channel_axis(name, channels):
-    mask = _mask((SIZE, SIZE, channels))
+def test_mask_keeps_its_channel_axis(name, dtype):
+    mask = _mask((SIZE, SIZE, 1), dtype)
 
     res = _apply(name, {"image": _image(name), "mask": mask}).data[1]
-    per_channel = [_apply(name, {"image": _image(name), "mask": mask[:, :, c].copy()}).data[1] for c in range(channels)]
+    expected = _apply(name, {"image": _image(name), "mask": mask[:, :, 0].copy()}).data[1]
 
-    expected = np.stack(per_channel, axis=-1)
-    assert res.shape == expected.shape
-    assert res.dtype == expected.dtype
-    # OpenCV warps more than 4 channels differently from a single one, which is outside of the scope of this test
-    if channels <= 4:
-        np.testing.assert_array_equal(res, expected)
+    assert res.shape == (*expected.shape[:2], 1)
+    assert res.dtype == expected.dtype == dtype
+    np.testing.assert_array_equal(res[:, :, 0], expected)
 
 
 @pytest.mark.parametrize("name", list(TRANSFORMS))
 def test_mask_without_channel_axis_does_not_get_one(name):
     assert _apply(name, {"image": _image(name), "mask": _mask()}).data[1].ndim == 2
-
-
-# --- int64 masks --------------------------------------------------------------------------------------------------
-
-INT64_SHAPES = {"hw": (SIZE, SIZE), "hwc": (SIZE, SIZE, 3)}
-
-
-@pytest.mark.parametrize("shape", list(INT64_SHAPES.values()), ids=list(INT64_SHAPES))
-@pytest.mark.parametrize("name", list(TRANSFORMS))
-def test_int64_mask_stays_int64_with_exact_values(name, shape):
-    labels = np.array([-(2**31), -1, 100_000, 2**31 - 1], dtype=np.int64)
-    mask = labels[_mask(shape)]
-
-    res = _apply(name, {"image": _image(name), "mask": mask}).data[1]
-    expected = _apply(name, {"image": _image(name), "mask": mask.astype(np.int32)}).data[1]
-
-    np.testing.assert_array_equal(res, expected.astype(np.int64), strict=True)
-
-
-# Values, which do not fit in int32 or even float64. Zero is the value of the padding.
-LARGE_LABELS = np.array([0, 2**31, -(2**31) - 1, 2**40 + 3, 2**62 + 1], dtype=np.int64)
-
-
-def _large_int64_mask(shape):
-    """A mask with large values, and the mask of their indices in ``LARGE_LABELS``."""
-    indices = _mask(shape, np.uint8) + 1
-    return LARGE_LABELS[indices], indices
-
-
-@pytest.mark.parametrize("shape", list(INT64_SHAPES.values()), ids=list(INT64_SHAPES))
-@pytest.mark.parametrize("name", list(EXACT))
-def test_large_int64_values_are_kept_by_transforms_which_do_not_interpolate(name, shape):
-    mask, indices = _large_int64_mask(shape)
-
-    res = _apply(name, {"image": _image(name), "mask": mask}).data[1]
-    expected = _apply(name, {"image": _image(name), "mask": indices}).data[1]
-
-    np.testing.assert_array_equal(res, LARGE_LABELS[expected], strict=True)
-
-
-@pytest.mark.parametrize("shape", list(INT64_SHAPES.values()), ids=list(INT64_SHAPES))
-@pytest.mark.parametrize("name", list(WARPS) + list(SPATIAL))
-def test_large_int64_values_are_kept_or_rejected_but_never_corrupted(name, shape):
-    mask, indices = _large_int64_mask(shape)
-    expected = _apply(name, {"image": _image(name), "mask": indices}).data[1]
-
-    try:
-        res = _apply(name, {"image": _image(name), "mask": mask}).data[1]
-    except ValueError as e:
-        assert "int64" in str(e) or "int32" in str(e)
-        return
-
-    np.testing.assert_array_equal(res, LARGE_LABELS[expected], strict=True)

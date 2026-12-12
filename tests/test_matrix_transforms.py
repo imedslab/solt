@@ -502,10 +502,10 @@ def test_projection_frame_contains_the_warped_image(projection_v, projection_sha
     # Pixel centres of the corners, and blobs a bit inside of them
     corners = np.array([[0.0, 0.0], [w - 1, 0.0], [w - 1, h - 1], [0.0, h - 1]])
     inner = np.array([[8.0, 8.0], [w - 9, 8.0], [w - 9, h - 9], [8.0, h - 9]])
-    img = np.zeros((h, w), dtype=np.float32)
+    img = np.zeros((h, w), dtype=np.uint8)
     # Small blobs: the centroid of a blob moves from the warped centre with the nonlinearity of the perspective
     for x, y in inner:
-        cv2.circle(img, (int(x), int(y)), 1, 1.0, -1)
+        cv2.circle(img, (int(x), int(y)), 1, 255, -1)
 
     projection = _FixedProjection(*projection_v)
     if projection_pipeline == "projection_alone":
@@ -514,7 +514,7 @@ def test_projection_frame_contains_the_warped_image(projection_v, projection_sha
         stream = slc.Stream([slt.Rotate(angle_range=(10, 10), p=1), projection], optimize_stack=True)
 
     kpts = slc.Keypoints(np.vstack([corners, inner]), h, w)
-    dc = slc.DataContainer((img, kpts), "MP", {0: {"interpolation": "bilinear"}})
+    dc = slc.DataContainer((img, kpts), "IP", {0: {"interpolation": "bilinear"}})
     img_res, kpts_res = stream(dc, return_torch=False).data
     h_new, w_new = img_res.shape[:2]
 
@@ -533,6 +533,6 @@ def _blob_centroid(img, point, radius=6):
     x0, y0 = int(round(point[0])), int(round(point[1]))
     ys, xs = np.mgrid[: img.shape[0], : img.shape[1]]
     near = (np.abs(xs - x0) <= radius) & (np.abs(ys - y0) <= radius)
-    weights = img * near
+    weights = img.reshape(img.shape[:2]).astype(np.float64) * near
     assert weights.sum() > 0, f"no image content around the keypoint {point}"
     return np.array([(xs * weights).sum(), (ys * weights).sum()]) / weights.sum()

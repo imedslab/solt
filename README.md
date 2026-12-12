@@ -57,8 +57,9 @@ img_aug, mask_aug = stream({'image': img, 'mask': mask}, return_torch=False).dat
 ## Image channels and distance maps
 
 Images have 1 or 3 channels: `HxW`, `HxWx1` or `HxWx3`. Any other number of channels raises a `ValueError`.
-Masks have at most 3 channels (`HxW`, `HxWx1`, `HxWx2` or `HxWx3`) and can be of any numeric dtype; more channels raise
-a `ValueError`, so pass them as separate masks (`'M'` items).
+Masks have exactly one channel (`HxW` or `HxWx1`) and the dtype `uint8` or `uint16` (up to 255 or 65535 classes or
+instances). Other dtypes (e.g. `bool`, `int64`, `float32`) raise a `TypeError`, and other numbers of channels a
+`ValueError`: pass every channel as a separate mask (`'M'` item).
 
 The height and the width of every item (images, masks, distance maps and the frame of keypoints and boxes) must be
 at least 2 pixels. Images with a side of 1 pixel are not supported and raise a `ValueError`. The same applies to the
@@ -67,13 +68,13 @@ output of a transform, which is checked when it is converted to tensors.
 A distance map (e.g. a signed distance field, see `solt.utils.mask_to_sdf`) is a floating point `HxW` or `HxWx1` array,
 i.e. it has exactly one channel, and a distance map with more channels raises a `ValueError`. To augment several
 labels, pass every label as a separate distance map (`'D'` item), e.g. `DataContainer((img, sdf0, sdf1), 'IDD')`.
-`mask_to_sdf` returns an `HxWxC` array for a multi-label `HxWxC` mask, which you split yourself:
+As a helper, `mask_to_sdf` returns an `HxWxC` array for a multi-label `HxWxC` array, which you split yourself:
 `[sdf[:, :, c] for c in range(sdf.shape[2])]`.
 
-## Image dtypes
+## Image and mask dtypes
 
-Images must be `numpy.ndarray` objects of the dtype `uint8` or `uint16`.
-Other dtypes (e.g. `bool`, `int16`, `float32`) raise a `TypeError`. Masks, distance maps, keypoints and labels are not affected.
+Images and masks must be `numpy.ndarray` objects of the dtype `uint8` or `uint16`.
+Other dtypes (e.g. `bool`, `int16`, `float32`) raise a `TypeError`. Distance maps, keypoints and labels are not affected.
 
 ## Image size, keypoints and padding
 

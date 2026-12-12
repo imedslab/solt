@@ -115,7 +115,7 @@ def test_different_interpolations_per_item_per_transform(img_6x6, transform_sett
 
 
 @pytest.mark.parametrize("resize_to", [(16, 12), 20, None])
-@pytest.mark.parametrize("mask_shape", [(40, 30), (40, 30, 3)])
+@pytest.mark.parametrize("mask_shape", [(40, 30), (40, 30, 1)])
 def test_random_resized_crop_img_mask(resize_to, mask_shape):
     img = np.random.randint(0, 255, (40, 30, 3), dtype=np.uint8)
     mask = np.random.randint(0, 3, mask_shape, dtype=np.uint8)
@@ -131,6 +131,7 @@ def test_random_resized_crop_img_mask(resize_to, mask_shape):
     if resize_to is not None:
         expected_img = cv2.resize(expected_img, trf.resize_to, interpolation=cv2.INTER_LINEAR)
         expected_mask = cv2.resize(expected_mask, trf.resize_to, interpolation=cv2.INTER_NEAREST)
+        expected_mask = expected_mask.reshape(mask_res.shape)
 
     assert np.array_equal(img_res, expected_img)
     assert np.array_equal(mask_res, expected_mask)
@@ -139,14 +140,14 @@ def test_random_resized_crop_img_mask(resize_to, mask_shape):
 
 
 def test_random_resized_crop_uses_item_interpolation():
-    mask = np.zeros((40, 40), dtype=np.float32)
-    mask[10:30, 10:30] = 1
+    mask = np.zeros((40, 40), dtype=np.uint8)
+    mask[10:30, 10:30] = 200
     trf = slt.RandomResizedCrop(resize_to=(17, 17), scale=(1, 1), ratio=(1, 1))
 
     res_nearest = trf(slc.DataContainer((mask,), "M")).data[0]
     res_bilinear = trf(slc.DataContainer((mask,), "M", {0: {"interpolation": "bilinear"}})).data[0]
 
-    assert set(np.unique(res_nearest)) == {0, 1}
+    assert set(np.unique(res_nearest)) == {0, 200}
     assert np.array_equal(res_bilinear, cv2.resize(mask, (17, 17), interpolation=cv2.INTER_LINEAR))
 
 

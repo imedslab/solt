@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+import torch
 
 import solt
 import solt.core as slc
@@ -58,9 +59,7 @@ def test_unsupported_image_dtype_entry_paths(dtype, wrap):
 
 @pytest.mark.parametrize("dtype", UNSUPPORTED)
 def test_other_items_keep_any_dtype(dtype):
-    arr = np.zeros((6, 7), dtype=dtype)
-    if dtype is not object:
-        slc.DataContainer((_img(), arr), "IM")
+    # Only the images and the masks are restricted in the dtype (the latter is checked in the tests below)
     slc.DataContainer((_img(), np.zeros(3, dtype=dtype)), "IL")
 
 
@@ -298,25 +297,72 @@ def test_distance_map_with_many_channels_is_rejected(channels, entry):
     _check(e, "DataContainer: distance_map must have 1 channel", f"got {channels}", str(dmap.shape), "'D' item")
 
 
-@pytest.mark.parametrize("channels", [1, 2, 3])
-def test_mask_with_up_to_3_channels_is_accepted(channels):
-    assert slc.DataContainer((np.zeros((6, 7, channels), np.uint8),), "M").data[0].shape == (6, 7, channels)
+MASK_REJECTED_DTYPES = (bool, np.int8, np.int16, np.int32, np.int64, np.uint32, np.uint64, np.float16, np.float32, np.float64)
 
 
-@pytest.mark.parametrize("channels", [4, 5, 9])
-def test_mask_with_more_than_3_channels_is_rejected(channels):
-    mask = np.zeros((6, 7, channels), np.uint8)
-    with pytest.raises(ValueError) as e:
-        slc.DataContainer((mask,), "M")
-    _check(e, "DataContainer: mask must have at most 3 channels", f"got {channels}", str(mask.shape), "'M' items")
+@pytest.mark.parametrize("dtype", SUPPORTED)
+@pytest.mark.parametrize("shape", [(6, 7), (6, 7, 1)])
+def test_single_channel_uint8_and_uint16_masks_are_accepted(dtype, shape):
+    mask = np.zeros(shape, dtype)
+    assert slc.DataContainer((mask,), "M").data[0].shape == shape
+    assert slc.DataContainer.from_dict({"image": _img(), "mask": mask}).data[1].dtype == dtype
+    assert slc.DataContainer.from_dict({"image": _img(), "masks": (mask, mask)}).data[2].dtype == dtype
 
+
+def _mask_wrappers(mask):
+    return [
+        lambda: slc.DataContainer((mask,), "M"),
+        lambda: slc.DataContainer((_img(), mask), "IM"),
+        lambda: slc.DataContainer.from_dict({"image": _img(), "mask": mask}),
+        lambda: slc.DataContainer.from_dict({"image": _img(), "masks": (mask,)}),
+        lambda: slc.DataContainer.from_dict({"image": _img(), "masks": (np.zeros((6, 7), np.uint8), mask)}),
+    ]
+
+
+@pytest.mark.parametrize("channels", [2, 3, 4, 5, 9])
+@pytest.mark.parametrize("dtype", SUPPORTED)
+def test_mask_with_not_one_channel_is_rejected(channels, dtype):
+    mask = np.zeros((6, 7, channels), dtype)
+    for make in _mask_wrappers(mask):
+        with pytest.raises(ValueError) as e:
+            make()
+        _check(e, "DataContainer: mask must have 1 channel", "mask", f"got {channels}", str(mask.shape), "separate", "'M'")
+
+
+@pytest.mark.parametrize("dtype", MASK_REJECTED_DTYPES)
+@pytest.mark.parametrize("shape", [(6, 7), (6, 7, 1)])
+def test_mask_with_an_unsupported_dtype_is_rejected(dtype, shape):
+    mask = np.zeros(shape, dtype)
+    for make in _mask_wrappers(mask):
+        with pytest.raises(TypeError) as e:
+            make()
+        _check(e, "DataContainer: mask", np.dtype(dtype).name, "uint8", "uint16")
+
+
+@pytest.mark.parametrize("dtype", MASK_REJECTED_DTYPES)
+def test_mask_with_an_unsupported_dtype_is_rejected_by_transforms(dtype):
+    mask = np.zeros((6, 7), dtype)
+    for trf in (slt.Flip(p=1), solt.Stream([slt.Flip(p=1)])):
+        with pytest.raises(TypeError) as e:
+            trf({"image": _img(), "mask": mask})
+        _check(e, np.dtype(dtype).name, "uint8", "uint16")
+
+
+@pytest.mark.parametrize("dtype", SUPPORTED)
+@pytest.mark.parametrize("shape", [(6, 7), (6, 7, 1)])
+def test_mask_to_torch_gives_a_float32_tensor_with_one_channel(dtype, shape):
+    mask = np.arange(42).reshape(6, 7).astype(dtype).reshape(shape)
+    res = slc.DataContainer((mask,), "M").to_torch(as_dict=True)["mask"]
+    assert res.dtype == torch.float32
+    assert tuple(res.shape) == (1, 6, 7)
+    assert np.array_equal(res.numpy()[0], mask.reshape(6, 7))
 
 
 # --- Minimum size of the frame -------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("shape", [(1, 1), (1, 5), (5, 1), (1, 5, 3), (5, 1, 3), (0, 5), (5, 0)])
-@pytest.mark.parametrize("fmt, make", [("I", lambda s: np.zeros(s, np.uint8)), ("M", lambda s: np.zeros(s, np.uint8))])
+@pytest.mark.parametrize("fmt, make", [("I", lambda s: np.zeros(s, np.uint8)), ("M", lambda s: np.zeros(s[:2] + (1,) * (len(s) - 2), np.uint8))])
 def test_items_with_a_side_below_two_pixels_are_rejected(shape, fmt, make):
     with pytest.raises(ValueError, match="at least 2 pixels") as info:
         slc.DataContainer((make(shape),), fmt)

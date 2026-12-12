@@ -60,21 +60,3 @@ def test_reflective_padding_of_keypoints_names_the_transform_and_the_padding(trf
         _apply(trf, {"keypoints": _kpts()})
     for part in (name, "padding", "'r'"):
         assert part in str(info.value)
-
-
-@pytest.mark.parametrize(
-    "trf_factory, dtype, name",
-    [
-        (lambda: slt.Rotate(angle_range=(30, 30), p=1), np.uint32, "Rotate"),
-        (lambda: slt.Rotate(angle_range=(30, 30), p=1, padding="r"), np.uint64, "Rotate"),
-    ],
-)
-def test_unsupported_dtypes_name_the_transform_dtype_interpolation_and_padding(trf_factory, dtype, name):
-    trf = trf_factory()
-    with pytest.raises(TypeError) as info:
-        _apply(trf, {"image": np.ones((8, 8, 1), np.uint8), "mask": np.ones((8, 8, 1), dtype)})
-    msg = str(info.value)
-    for part in (name, np.dtype(dtype).name, "uint8", "float32"):
-        assert part in msg
-    if name == "Rotate":
-        assert "nearest" in msg and "padding" in msg and trf.padding[0] in msg

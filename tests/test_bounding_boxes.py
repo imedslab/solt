@@ -179,10 +179,12 @@ GEOMETRIC_TRANSFORMS = [
 @pytest.mark.parametrize("trf, atol", GEOMETRIC_TRANSFORMS, ids=lambda t: type(t).__name__)
 def test_bounding_boxes_follow_the_image(trf, atol):
     masks = boxes_mask(BOXES)
-    masks_res, bboxes_res = trf(slc.DataContainer((masks, slc.BoundingBoxes(BOXES, H, W)), "MB")).data
-    assert (bboxes_res.height, bboxes_res.width) == masks_res.shape[:2]
+    # Every box has its own single-channel mask
+    items = tuple(masks[..., i] for i in range(len(BOXES))) + (slc.BoundingBoxes(BOXES, H, W),)
+    *masks_res, bboxes_res = trf(slc.DataContainer(items, "M" * len(BOXES) + "B")).data
     for i in range(len(BOXES)):
-        np.testing.assert_allclose(bboxes_res.data[i], mask_box(masks_res[..., i]), atol=atol)
+        assert (bboxes_res.height, bboxes_res.width) == masks_res[i].shape[:2]
+        np.testing.assert_allclose(bboxes_res.data[i], mask_box(masks_res[i]), atol=atol)
 
 
 @pytest.mark.parametrize("trf", [slt.Brightness(brightness_range=(10, 10), p=1), slt.Noise(p=1), slt.CutOut(4, p=1)])

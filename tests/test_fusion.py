@@ -251,9 +251,9 @@ def projection_position(request):
 
 
 def _blobs():
-    img = np.zeros((_FUSION_H, _FUSION_W), dtype=np.float32)
+    img = np.zeros((_FUSION_H, _FUSION_W), dtype=np.uint8)
     for x, y in _FUSION_POINTS:
-        cv2.circle(img, (int(x), int(y)), 3, 1.0, -1)
+        cv2.circle(img, (int(x), int(y)), 3, 255, -1)
     return img
 
 
@@ -261,7 +261,7 @@ def _blob_centroid(img, point, radius=6):
     x0, y0 = int(round(point[0])), int(round(point[1]))
     ys, xs = np.mgrid[: img.shape[0], : img.shape[1]]
     near = (np.abs(xs - x0) <= radius) & (np.abs(ys - y0) <= radius)
-    weights = img * near
+    weights = img.reshape(img.shape[:2]).astype(np.float64) * near
     assert weights.sum() > 0, f"no image content around the keypoint {point}"
     return np.array([(xs * weights).sum(), (ys * weights).sum()]) / weights.sum()
 
@@ -275,7 +275,7 @@ def test_fused_stream_with_projection_keeps_keypoints_on_the_image(affine_transf
     }[projection_position]
     stream = slc.Stream(transforms, optimize_stack=True)
     dc = slc.DataContainer(
-        (_blobs(), slc.Keypoints(_FUSION_POINTS.copy(), _FUSION_H, _FUSION_W)), "MP", {0: {"interpolation": "bilinear"}}
+        (_blobs(), slc.Keypoints(_FUSION_POINTS.copy(), _FUSION_H, _FUSION_W)), "IP", {0: {"interpolation": "bilinear"}}
     )
     random.seed(0)
     img_res, kpts_res = stream(dc, return_torch=False).data

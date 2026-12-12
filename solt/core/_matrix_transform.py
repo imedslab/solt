@@ -11,11 +11,6 @@ from solt.utils import distance_map_border, distance_map_handler, img_shape_chec
 from ._annotations import Keypoints
 from ._base_transforms import BaseTransform, InterpolationPropertyHolder, PaddingPropertyHolder
 
-_SUPPORTED_WARP = (
-    "supported are uint8, uint16, int16, float32 and float64 data, and int8 and int32 data with the "
-    "nearest interpolation"
-)
-
 
 class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropertyHolder):
     """
@@ -35,12 +30,8 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
     A ``Stream`` with ``optimize_stack=True`` follows the same rule for the fused transform. ``Rotate90`` by an odd
     number of quarter turns swaps the width and the height of the output also there.
 
-    Masks with more than 4 channels are warped in groups of at most 4 channels, since OpenCV gives wrong values or
-    fails with more channels. A group never has exactly 2 channels: OpenCV 5.0.0 warps them wrongly, so such masks (and
-    a remainder of 2 channels) are warped channel by channel. Images have 1 or 3 channels, and distance maps one, so
-    they are warped at once. ``float16`` masks are warped in ``float32``, ``bool`` masks in
-    ``uint8``, and ``int64`` masks in ``int32``. The data, which OpenCV cannot warp with the interpolation (e.g.
-    ``int8`` or ``int32`` ones with the bilinear one, or ``uint32``), raises ``TypeError``.
+    Images have 1 or 3 channels, and masks and distance maps one, so they are warped at once. Masks are ``uint8`` or
+    ``uint16`` arrays and keep their dtype.
 
     The recomputed frame must have at least 2 pixels per side and at most ``max_frame_pixels`` (64 megapixels)
     pixels, and must be finite, otherwise ``ValueError`` is raised. For projections, the corners must not be beyond
@@ -330,7 +321,7 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
         def warp(chunk):
             return cv2.warpPerspective(chunk, transf_m, (w_new, h_new), flags=interp, borderMode=padding)
 
-        return self._warp_in_groups(warp, img, settings)
+        return self._warp(warp, img)
 
     def _apply_img_or_mask_affine(self, img: np.ndarray, settings: dict):
         h_new, w_new = self.state_dict["h_new"], self.state_dict["w_new"]
@@ -340,45 +331,15 @@ class MatrixTransform(BaseTransform, InterpolationPropertyHolder, PaddingPropert
         def warp(chunk):
             return cv2.warpAffine(chunk, transf_m[:2, :], (w_new, h_new), flags=interp, borderMode=padding)
 
-        return self._warp_in_groups(warp, img, settings)
+        return self._warp(warp, img)
 
-    def _warp_in_groups(self, warp, img: np.ndarray, settings: dict):
-        """
-        Warps the image or mask. Data with exactly 2 channels, which OpenCV 5.0.0 warps wrongly, is warped one channel
-        at a time (the containers have at most 3 channels). Raises ``TypeError``, if OpenCV cannot warp the data.
-
-        """
-
-        interpolation, padding = (
-            settings[name][0] if settings[name][1] == "strict" else getattr(self, name)[0]
-            for name in ("interpolation", "padding")
-        )
-
-        def apply(chunk):
-            try:
-                res = warp(chunk)
-            except cv2.error as e:
-                raise TypeError(
-                    f"{type(self).__name__}: data of dtype {chunk.dtype} cannot be warped with "
-                    f"interpolation={interpolation!r} and padding={padding!r}, got shape {img.shape}; "
-                    f"{_SUPPORTED_WARP}"
-                ) from e
-            if res.dtype != chunk.dtype:
-                # E.g. OpenCV warps int64 and uint64 data as int32
-                raise TypeError(
-                    f"{type(self).__name__}: data of dtype {chunk.dtype} cannot be warped with "
-                    f"interpolation={interpolation!r} and padding={padding!r}, got shape {img.shape}; "
-                    f"{_SUPPORTED_WARP}"
-                )
-            if chunk.ndim == 3 and res.ndim == 2:
-                res = res[:, :, np.newaxis]
-            return res
-
-        if img.ndim == 2:
-            return apply(img)
-        if img.shape[2] == 2:
-            return np.concatenate([apply(img[:, :, :1]), apply(img[:, :, 1:])], axis=2)
-        return apply(img)
+    @staticmethod
+    def _warp(warp, img: np.ndarray):
+        """Warps the image or mask, and restores the channel axis of size 1, which OpenCV drops."""
+        res = warp(img)
+        if img.ndim == 3 and res.ndim == 2:
+            res = res[:, :, np.newaxis]
+        return res
 
     @img_shape_checker
     def _apply_img(self, img: np.ndarray, settings: dict):

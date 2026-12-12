@@ -128,17 +128,17 @@ def test_transform_settings_are_kept_after_transforms(img_5x5, mask_5x5, ppl):
 
 
 def test_transform_settings_are_used_by_subsequent_transforms_in_stream():
-    mask = np.zeros((9, 9), dtype=np.float32)
-    mask[3:6, 3:6] = 1
+    mask = np.zeros((9, 9), dtype=np.uint8)
+    mask[3:6, 3:6] = 255
     rotate = slt.Rotate(angle_range=(30, 30), p=1)
     settings = {0: {"interpolation": "bilinear"}}
 
-    dc_res = slc.Stream([rotate, rotate])(slc.DataContainer((mask,), "M", settings), return_torch=False)
-    expected = rotate(rotate(slc.DataContainer((mask,), "M", settings)))
+    dc_res = slc.Stream([rotate, rotate])(slc.DataContainer((mask,), "I", settings), return_torch=False)
+    expected = rotate(rotate(slc.DataContainer((mask,), "I", settings)))
 
     assert np.array_equal(dc_res.data[0], expected.data[0])
-    # Bilinear interpolation produces values between 0 and 1, nearest would not
-    assert np.any((dc_res.data[0] > 0) & (dc_res.data[0] < 1))
+    # Bilinear interpolation produces values between 0 and 255, nearest would not
+    assert np.any((dc_res.data[0] > 0) & (dc_res.data[0] < 255))
 
 
 @pytest.mark.parametrize("pipeline", [True, False])

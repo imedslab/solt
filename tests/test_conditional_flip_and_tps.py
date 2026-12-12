@@ -107,13 +107,6 @@ def test_does_not_modify_the_input_and_keypoints_are_flipped_with_the_image():
     np.testing.assert_array_equal(res[2].data, [[1.0, 4.0]])
 
 
-def test_multichannel_masks_are_checked_over_every_channel():
-    img = np.zeros((6, 8, 3), np.uint8)
-    mask = np.zeros((6, 8, 3), np.uint8)
-    mask[0, 0, 2] = 2
-    assert _flip(when_any=[[{"mask": 1, "labels": [2]}]]).holds(slc.DataContainer((img, mask), "IM"))
-
-
 def test_rules_are_normalized_and_survive_serialization():
     trf = slt.ConditionalFlip(p=0.3, axis=1, when_any=((({"mask": np.int64(1), "labels": (np.int32(2), 3)}),),))
     assert trf.when_any == [[{"mask": 1, "labels": [2, 3], "min_pixels": 1}]]
@@ -231,7 +224,7 @@ def _tps(**kwargs):
 
 def test_zero_magnitude_is_the_identity():
     img = _image()
-    mask = np.random.RandomState(1).randint(0, 5, (40, 50)).astype(np.int32)
+    mask = np.random.RandomState(1).randint(0, 5, (40, 50)).astype(np.uint16)
     res = _tps(magnitude=0)(slc.DataContainer((img, mask), "IM"), return_torch=False).data
     np.testing.assert_array_equal(res[0], img)
     np.testing.assert_array_equal(res[1], mask)
@@ -245,15 +238,18 @@ def test_images_keep_size_dtype_and_channels(dtype, shape):
     assert res.shape == (40, 50, 1 if len(shape) == 2 else shape[-1])
 
 
-@pytest.mark.parametrize("dtype", [np.uint8, np.int32, np.int64, np.float32, np.bool_])
-@pytest.mark.parametrize("shape", [(40, 50), (40, 50, 1), (40, 50, 3)])
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint16])
+@pytest.mark.parametrize("shape", [(40, 50), (40, 50, 1)])
 def test_masks_keep_dtype_shape_and_labels(dtype, shape):
     rng = np.random.RandomState(2)
-    mask = (rng.randint(0, 4, shape) * 1000003).astype(dtype) if dtype != np.bool_ else rng.rand(*shape) > 0.5
+    labels = np.array([0, 3, 17, 200], dtype=dtype) if dtype == np.uint8 else np.array([0, 3, 1000, 60000], dtype=dtype)
+    mask = labels[rng.randint(0, 4, shape)]
     res = _tps(magnitude=0.3)(slc.DataContainer((_image(), mask), "IM"), return_torch=False).data[1]
     assert res.dtype == mask.dtype
-    assert res.shape == (40, 50, 1) if len(shape) == 2 and False else res.shape[:2] == (40, 50)
-    assert set(np.unique(res)) <= set(np.unique(mask)) | {0}
+    assert res.shape == mask.shape
+    # The nearest neighbour creates no new values: the labels stay labels
+    assert set(np.unique(res)) <= set(np.unique(mask))
+    assert (res != mask).any()  # the mask is actually warped
 
 
 def test_the_image_and_the_mask_are_warped_alike():

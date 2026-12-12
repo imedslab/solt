@@ -724,7 +724,7 @@ class ThinPlateSpline(BaseTransform):
     The spline goes through a ``k x k`` grid of control points, where ``k`` is drawn from ``grid_sizes``. Each control
     point is moved by up to ``magnitude`` of the spacing between the control points along each axis, so a coarse grid
     bends broadly and a fine one wobbles locally and less. The image is resampled bilinearly, the masks by the nearest
-    neighbour (the labels stay labels, whatever the dtype and the number of channels is), and the area outside of the
+    neighbour (the labels stay labels), and the area outside of the
     frame is black. The size of the data does not change.
 
     Keypoints, bounding boxes and distance maps are not supported (``NotImplementedError``): the warp is not
@@ -830,15 +830,16 @@ class ThinPlateSpline(BaseTransform):
             borderValue=0,
         )
 
+    @mask_handler
     def _apply_mask(self, mask: np.ndarray, settings: dict):
-        # Nearest neighbour with NumPy: it keeps every dtype and any number of channels, unlike OpenCV
-        ix = np.rint(self.state_dict["map_x"]).astype(np.int64)
-        iy = np.rint(self.state_dict["map_y"]).astype(np.int64)
-        h, w = mask.shape[:2]
-        inside = (ix >= 0) & (ix < w) & (iy >= 0) & (iy < h)
-        res = mask[np.clip(iy, 0, h - 1), np.clip(ix, 0, w - 1)]
-        res[~inside] = 0
-        return res
+        return cv2.remap(
+            mask,
+            self.state_dict["map_x"],
+            self.state_dict["map_y"],
+            cv2.INTER_NEAREST,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=0,
+        )
 
     def _apply_labels(self, labels, settings: dict):
         return labels
