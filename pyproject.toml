@@ -28,11 +28,11 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
 ]
 dependencies = [
-    "numpy>=2.4.0",
+    "numpy>=2.5.5",
     "scipy>=1.17.0",
-    "opencv-python-headless>=4.13.0.90",
-    "torch>=2.9.0",
-    "pyyaml>=6.0.3",
+    "opencv-python-headless>=5.1.0.95",
+    "torch>=2.15.0",
+    "pyyaml>=6.0.4",
 ]
 
 [project.urls]
@@ -41,10 +41,10 @@ Documentation = "https://imedslab.github.io/solt/"
 
 [dependency-groups]
 dev = [
-    "black>=26.10.1",
-    "flake8>=7.4.1",
+    "black>=26.12.0",
+    "flake8>=7.5.0",
     "pre-commit>=4.7.0",
-    "pytest>=9.1.1",
+    "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "pytest-lazy-fixtures>=1.4.1",
 ]
@@ -53,14 +53,14 @@ docs = [
     "nbsphinx>=0.9.8",
     "nbsphinx-link>=1.4.1",
     # Syntax highlighting of the code of the notebooks (the ipython3 lexer)
-    "ipython>=9.17.1",
+    "ipython>=9.19.1",
     "furo>=2025.12.19",
 ]
 # Running the example notebooks: uv run --group notebooks jupyter lab notebooks/
 notebooks = [
-    "jupyterlab>=4.6.4",
+    "jupyterlab>=4.6.7",
     "matplotlib>=3.11.2",
-    "pandas>=3.1.0",
+    "pandas>=3.1.2",
     "scikit-image>=0.26",
 ]
 
