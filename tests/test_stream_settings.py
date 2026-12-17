@@ -9,7 +9,7 @@ import solt.transforms as slt
 import solt.utils as slu
 
 from .fixtures import *
-from .utils import assert_data_containers_equal, other_padding, rotate_30
+from .utils import assert_data_containers_equal, other_padding, rotate_30, choose_one
 
 
 def test_fusion_happens(img_5x5):
@@ -180,7 +180,7 @@ def nesting_depth(request):
     return request.param
 
 
-@pytest.fixture(params=[slc.Stream, slc.SelectiveStream], ids=["Stream", "SelectiveStream"])
+@pytest.fixture(params=[slc.Stream, choose_one], ids=["Stream", "choose_one"])
 def nested_stream_cls(request):
     return request.param
 
@@ -325,7 +325,7 @@ def test_stream_settings_survive_serialization(img_16x16_rgb, mask_16x16, stream
 
     a, b, c = make_leaves()
     ppl = slc.Stream(
-        [a, slt.Flip(axis=1, p=1), slc.SelectiveStream([slc.Stream([b])]), slc.Stream([slc.SelectiveStream([c])])],
+        [a, slt.Flip(axis=1, p=1), slc.Stream([slc.Stream([b])], n=1), slc.Stream([slc.Stream([c], n=1)])],
         interpolation=stream_interpolation,
         padding=stream_padding,
     )
@@ -382,7 +382,7 @@ _NESTED_FAST_MODE_PIPELINES = {
     "depth_0": lambda rotate, **kw: slc.Stream([rotate], **kw),
     "depth_1": lambda rotate, **kw: slc.Stream([slc.Stream([rotate])], **kw),
     "depth_2": lambda rotate, **kw: slc.Stream([slc.Stream([slc.Stream([rotate])])], **kw),
-    "selective": lambda rotate, **kw: slc.Stream([slc.SelectiveStream([rotate])], **kw),
+    "selective": lambda rotate, **kw: slc.Stream([slc.Stream([rotate], n=1)], **kw),
 }
 
 

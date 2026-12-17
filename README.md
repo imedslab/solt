@@ -40,7 +40,7 @@ E.g. the last row is generated using the following transforms stream.
 stream = solt.Stream([
     slt.Rotate(angle_range=(-20, 20), p=1, padding='r'),
     slt.Crop((256, 256)),
-    solt.SelectiveStream([
+    solt.Stream([
         slt.GammaCorrection(gamma_range=0.5, p=1),
         slt.Noise(gain_range=0.1, p=1),
         slt.Blur()    
@@ -56,6 +56,40 @@ If you want to visualize the results, you need to modify the execution of the tr
 ```
 img_aug, mask_aug = stream({'image': img, 'mask': mask}, return_torch=False).data
 ```
+
+## Choosing transforms and augmenting only some of the data
+
+A stream applies all of its transforms by default. With `n`, it applies `n` of them, chosen at random (with the
+probabilities `probs`, uniformly otherwise), and with `condition`, it applies only to the data, for which the
+condition holds, passing the rest on as it is. A condition compares a named label (`eq`, `ne`, `in`, and for
+numbers `gt`, `ge`, `lt`, `le`) or checks the classes of a mask, and `all`, `any` and `not` combine them. The labels
+are named in the dict of the data, and come back out of the stream the same way:
+
+```
+stream = solt.Stream([
+    slt.Crop((256, 256), crop_mode='r'),
+    # Any of the eight square orientations, for the lateral views only
+    solt.Stream([
+        slt.Flip(axis=0),
+        slt.Flip(axis=1),
+        slt.Rotate90(k=1),
+    ], condition={'label': 'view', 'op': 'eq', 'value': 'lateral'}),
+    # Upside down, for the other views, when the crop shows class 3 of the mask
+    solt.Stream([slt.Flip(axis=0)], condition={'all': [
+        {'label': 'view', 'op': 'ne', 'value': 'lateral'},
+        {'mask': 1, 'labels': [3], 'min_pixels': 500},
+    ]}),
+    # One of two intensity changes
+    solt.Stream([slt.GammaCorrection(gamma_range=0.5, p=1), slt.Blur(p=1)], n=1),
+])
+
+result = stream({'image': img, 'mask': mask, 'labels': {'view': 'lateral', 'kl': 2}})
+result['labels']  # {'view': 'lateral', 'kl': 2}
+```
+
+A mask is referred to by its position among all the items, like `data_indices` (the mask above is the item 1).
+Since 0.4.0, `Stream(..., n=...)` replaces `SelectiveStream`, and `Stream([Flip(...)], condition=...)` replaces
+`ConditionalFlip`; their configs (`selective_stream`, `conditional_flip`) become `stream` with `n` or `condition`.
 
 ## Image channels and distance maps
 

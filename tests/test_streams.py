@@ -21,7 +21,7 @@ def test_stream_empty(img_2x2):
 
 def test_empty_stream_selective():
     with pytest.raises(ValueError):
-        slc.SelectiveStream()
+        slc.Stream(n=1)
 
 
 def test_nested_stream(img_3x4, mask_3x4):
@@ -92,7 +92,7 @@ def test_wrong_transform_type_in_a_stream(img_2x2):
 
 def test_selective_stream_too_many_probs():
     with pytest.raises(ValueError):
-        slc.SelectiveStream(
+        slc.Stream(
             [
                 slt.Rotate(angle_range=(90, 90), p=1),
                 slt.Rotate(angle_range=(-90, -90), p=1),
@@ -106,7 +106,7 @@ def test_selective_stream_low_prob_transform_should_not_change_the_data(img_5x5)
     img = img_5x5
     dc = slc.DataContainer((img,), "I")
 
-    ppl = slc.SelectiveStream([slt.Rotate(angle_range=(90, 90), p=0), slt.Rotate(angle_range=(-90, -90), p=0)])
+    ppl = slc.Stream([slt.Rotate(angle_range=(90, 90), p=0), slt.Rotate(angle_range=(-90, -90), p=0)], n=1)
 
     dc_res = ppl(dc, return_torch=False)
 
@@ -309,7 +309,7 @@ def test_selective_stream_returns_torch_when_asked(img_5x5):
     img = img_5x5 * 255
     dc = slc.DataContainer((img,), "I")
 
-    ppl = slc.SelectiveStream([slt.Rotate(angle_range=(90, 90), p=0), slt.Rotate(angle_range=(-90, -90), p=0)])
+    ppl = slc.Stream([slt.Rotate(angle_range=(90, 90), p=0), slt.Rotate(angle_range=(-90, -90), p=0)], n=1)
 
     res = ppl(dc, normalize=False)
     res_img = (res["image"] * 255).numpy().astype(np.uint8)
@@ -379,7 +379,7 @@ class _StreamWithCustomApply(slc.Stream):
         (lambda: _StreamWithCustomCall(), 1),
         (lambda: _StreamWithCustomApply(), 1),
         (lambda: slc.Stream([slt.Brightness(brightness_range=(1, 1), p=1)]), 1),
-        (lambda: slc.SelectiveStream([slt.Brightness(brightness_range=(1, 1), p=1)]), 1),
+        (lambda: slc.Stream([slt.Brightness(brightness_range=(1, 1), p=1)], n=1), 1),
     ],
     ids=["custom_call", "custom_apply", "stream", "selective_stream"],
 )
@@ -397,7 +397,7 @@ def test_nested_streams_run_their_own_logic(nested_stream):
 def _selective_stream_counts(n, probs=None, n_seeds=200):
     """Applies SelectiveStream of 3 transforms over many seeds, returns the set of numbers of the applied transforms."""
     log = []
-    stream = slc.SelectiveStream([_OrderRecorder(i, log) for i in range(3)], n=n, probs=probs)
+    stream = slc.Stream([_OrderRecorder(i, log) for i in range(3)], n=n, probs=probs)
     counts = set()
     for seed in range(n_seeds):
         random.seed(seed)
@@ -462,14 +462,14 @@ def test_selective_stream_applies_only_and_all_listed_numbers_of_transforms(sele
 
 
 def test_selective_stream_converts_list_n_to_tuple():
-    stream = slc.SelectiveStream([slt.Flip(), slt.Flip(), slt.Flip()], n=[1, 3])
+    stream = slc.Stream([slt.Flip(), slt.Flip(), slt.Flip()], n=[1, 3])
     assert stream.n == (1, 3)
 
 
 def test_selective_stream_raises_on_invalid_n(selective_stream_invalid_n):
     n, expected = selective_stream_invalid_n
     with pytest.raises(expected):
-        slc.SelectiveStream([slt.Flip(), slt.Flip(), slt.Flip()], n=n)
+        slc.Stream([slt.Flip(), slt.Flip(), slt.Flip()], n=n)
 
 
 def test_selective_stream_tuple_n_respects_probs():
@@ -479,7 +479,7 @@ def test_selective_stream_tuple_n_respects_probs():
 @pytest.mark.parametrize("n", [0, (0,)])
 def test_selective_stream_n_0_leaves_data_unchanged(img_5x5, n):
     log = []
-    stream = slc.SelectiveStream([_OrderRecorder(0, log), slt.Rotate(angle_range=(90, 90), p=1)], n=n)
+    stream = slc.Stream([_OrderRecorder(0, log), slt.Rotate(angle_range=(90, 90), p=1)], n=n)
     expected = img_5x5.copy()
     res = stream({"image": img_5x5}, return_torch=False)
     assert log == []
@@ -488,8 +488,8 @@ def test_selective_stream_n_0_leaves_data_unchanged(img_5x5, n):
 
 @pytest.mark.parametrize("n", [(1, 2), [1, 2]])
 def test_selective_stream_tuple_n_serialization_round_trip(n):
-    stream = slc.Stream([slc.SelectiveStream([slt.Flip(axis=0), slt.Flip(axis=1)], n=n)])
+    stream = slc.Stream([slc.Stream([slt.Flip(axis=0), slt.Flip(axis=1)], n=n)])
     restored = slu.from_yaml(stream.to_yaml())
-    assert isinstance(restored.transforms[0], slc.SelectiveStream)
+    assert isinstance(restored.transforms[0], slc.Stream)
     assert restored.transforms[0].n == (1, 2)
     assert restored.to_dict() == stream.to_dict()

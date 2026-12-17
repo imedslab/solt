@@ -51,7 +51,7 @@ def test_unsupported_image_dtype_container(dtype):
 )
 def test_unsupported_image_dtype_entry_paths(dtype, wrap):
     img = _img(dtype)
-    for trf in (slt.Flip(p=1), solt.Stream([slt.Flip(p=1)]), solt.SelectiveStream([slt.Flip(p=1)], n=1)):
+    for trf in (slt.Flip(p=1), solt.Stream([slt.Flip(p=1)]), solt.Stream([slt.Flip(p=1)], n=1)):
         with pytest.raises(TypeError) as e:
             trf(wrap(img))
         _check(e, np.dtype(dtype).name)

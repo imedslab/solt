@@ -10,6 +10,7 @@ import torch
 
 import solt.core as slc
 import solt.transforms as slt
+from .utils import choose_one
 
 # --- Size of the output of an optimized stream --------------------------------------------------------------------
 # It follows the same rule as in a stream without optimization: the size of the input is kept, unless the data have
@@ -163,7 +164,7 @@ def test_optimized_stream_keeps_the_translation_without_enlarging_the_frame(shap
 def test_optimized_selective_stream_keeps_the_size_of_the_image(seed):
     random.seed(seed)
     img = _noise_image(20, 31)
-    stream = slc.SelectiveStream([_rotate(30), _rotate(30), _rotate(30)], n=2, optimize_stack=True)
+    stream = slc.Stream([_rotate(30), _rotate(30), _rotate(30)], n=2, optimize_stack=True)
 
     res = stream({"image": img}, return_torch=False)
     expected = slc.Stream([_rotate(60)])({"image": img}, return_torch=False)
@@ -171,12 +172,12 @@ def test_optimized_selective_stream_keeps_the_size_of_the_image(seed):
     _assert_same_items(res, expected)
 
 
-@pytest.mark.parametrize("stream_cls", [slc.Stream, slc.SelectiveStream])
+@pytest.mark.parametrize("stream_cls", [slc.Stream, choose_one])
 @pytest.mark.parametrize("with_keypoints", [True, False], ids=["keypoints", "ignore_fast_mode"])
 def test_optimized_stream_enlarges_the_frame_when_not_in_fast_mode(stream_cls, with_keypoints):
     h, w = 20, 31
     data = _items(h, w, np.array([[0.0, 0.0], [w - 1.0, h - 1.0]]) if with_keypoints else None)
-    kwargs = {"n": 2} if stream_cls is slc.SelectiveStream else {}
+    kwargs = {"n": 2} if stream_cls is choose_one else {}
     stream = stream_cls([_rotate(30), _rotate(30)], optimize_stack=True, ignore_fast_mode=not with_keypoints, **kwargs)
 
     res = stream(data, return_torch=False)

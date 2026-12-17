@@ -8,7 +8,7 @@ import solt.core as slc
 import solt.transforms as slt
 
 from .fixtures import *
-from .utils import other_padding, rotate_30
+from .utils import other_padding, rotate_30, choose_one
 
 
 def test_fusion_rotate_360(img_5x5):
@@ -76,7 +76,7 @@ def test_fusion_rotate_360_flip_rotate_360(img_5x5):
 
 
 def test_selective_pipeline_selects_transforms_and_does_the_fusion():
-    ppl = slc.SelectiveStream(
+    ppl = slc.Stream(
         [
             slt.Rotate(angle_range=(90, 90), p=1),
             slt.Rotate(angle_range=(-90, -90), p=1),
@@ -112,7 +112,7 @@ def test_nested_streams_are_not_fused_with_matrix_trf(img_3x3_rgb):
         slc.Stream.optimize_transforms_stack(trfs, dc)
 
 
-# Pairs of matrix transforms, whose order does not matter, so that SelectiveStream can apply them in any order.
+# Pairs of matrix transforms, whose order does not matter, so that a stream with n can apply them in any order.
 # Factories, since the transforms keep their state.
 _COMMUTING_MATRIX_TRANSFORMS = {
     "two_translations": lambda: [
@@ -144,7 +144,7 @@ def test_selective_stream_optimize_stack_applies_all_selected_transforms(commuti
     ).data[0]
     for seed in range(5):
         random.seed(seed)
-        stream = slc.SelectiveStream(commuting_matrix_transforms(), n=2, optimize_stack=True)
+        stream = slc.Stream(commuting_matrix_transforms(), n=2, optimize_stack=True)
         res = stream(slc.DataContainer((keypoints_frame,), "P"), return_torch=False).data[0]
         np.testing.assert_allclose(res.data, expected.data, atol=1e-6)
 
@@ -297,11 +297,11 @@ def non_matrix_transform(request):
 
 
 @pytest.mark.parametrize("position", ["first", "last"])
-@pytest.mark.parametrize("stream_cls", [slc.Stream, slc.SelectiveStream])
+@pytest.mark.parametrize("stream_cls", [slc.Stream, choose_one])
 def test_fusion_rejects_non_matrix_transforms(non_matrix_transform, position, stream_cls):
     transforms = [slt.Rotate(angle_range=(10, 10), p=1)]
     transforms.insert(0 if position == "first" else 1, non_matrix_transform())
-    kwargs = {"n": 2} if stream_cls is slc.SelectiveStream else {}
+    kwargs = {"n": 2} if stream_cls is choose_one else {}
     stream = stream_cls(transforms, optimize_stack=True, **kwargs)
     with pytest.raises(TypeError):
         stream({"image": np.zeros((20, 20, 3), dtype=np.uint8)}, return_torch=False)

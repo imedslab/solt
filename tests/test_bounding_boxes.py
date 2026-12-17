@@ -8,6 +8,7 @@ import solt
 import solt.core as slc
 import solt.transforms as slt
 import solt.utils as slu
+from .utils import choose_one
 
 H, W = 60, 80
 # x_min, y_min, x_max, y_max: continuous pixel coordinates, the image spans [0, W] x [0, H]
@@ -380,7 +381,7 @@ def test_data_container_does_not_copy_boxes_inside_the_image():
 
 def test_selective_stream_filters_boxes():
     img = np.zeros((100, 100, 3), dtype=np.uint8)
-    stream = slc.SelectiveStream([slt.Crop(crop_to=80, crop_mode="rb")])
+    stream = slc.Stream([slt.Crop(crop_to=80, crop_mode="rb")], n=1)
     res = stream({"image": img, "bboxes": slc.BoundingBoxes([[10, 10, 30, 30]], 100, 100)}, return_torch=False)
     assert len(res.data[1]) == 0
 
@@ -402,7 +403,7 @@ def test_stream_box_results_are_inside_the_image():
         assert np.all(res.data >= 0) and np.all(res.data[:, [0, 2]] <= 64) and np.all(res.data[:, [1, 3]] <= 64)
 
 
-@pytest.mark.parametrize("stream_cls", [slc.Stream, slc.SelectiveStream])
+@pytest.mark.parametrize("stream_cls", [slc.Stream, choose_one])
 def test_stream_box_thresholds_serialization(stream_cls):
     stream = stream_cls([slt.Flip()], max_bbox_area_loss=0.8, max_bbox_outside=None)
     restored = slu.from_yaml(slc.Stream([stream]).to_yaml()).transforms[0]

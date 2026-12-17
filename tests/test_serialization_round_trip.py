@@ -82,10 +82,6 @@ NON_DEFAULT_ARGUMENTS = [
     (slt.Noise, dict(p=0.3, gain_range=(0.1, 0.4), data_indices=(0,))),
     (slt.GammaCorrection, dict(p=0.3, gamma_range=(0.7, 1.4), data_indices=(0,))),
     (slt.IntensityInversion, dict(p=0.3, data_indices=(0,))),
-    (
-        slt.ConditionalFlip,
-        dict(p=0.3, axis=-1, when_any=[[{"mask": 1, "labels": [2, 3], "min_pixels": 5}], [{"mask": 2, "labels": [1]}]], data_indices=(0,)),
-    ),
     (slt.ThinPlateSpline, dict(grid_sizes=(4, 6), magnitude=0.2, fix_border=False, p=0.3, data_indices=(0,))),
     (slt.GaussianNoise, dict(sigma_range=(1, 6), p=0.3, data_indices=(0,))),
     (slt.Contrast, dict(p=0.3, contrast_range=(0.7, 1.4), data_indices=(0,))),
@@ -172,7 +168,7 @@ def test_transform_in_a_stream_survives_round_trip(cls, kwargs, fmt):
             max_bbox_area_loss=0.2,
             max_bbox_outside=None,
         ),
-        lambda: slc.SelectiveStream(
+        lambda: slc.Stream(
             [slt.Flip(axis=0), slt.Flip(axis=1)],
             n=2,
             probs=[0.3, 0.7],
@@ -180,8 +176,27 @@ def test_transform_in_a_stream_survives_round_trip(cls, kwargs, fmt):
             max_bbox_area_loss=None,
             max_bbox_outside=0.2,
         ),
+        lambda: slc.Stream(
+            [slt.Flip(axis=0), slt.Rotate90(k=1)],
+            padding="r",
+            in_place=False,
+            n=1,
+            probs=[0.3, 0.7],
+            condition={
+                "any": [
+                    {"label": "view", "op": "in", "value": ["lateral", "skyline"]},
+                    {
+                        "all": [
+                            {"label": "kl", "op": "ge", "value": 2},
+                            {"not": {"mask": 1, "labels": [1, 2], "min_pixels": 5}},
+                        ]
+                    },
+                ]
+            },
+        ),
+        lambda: slc.Stream([slt.Flip()], condition={"label": "view", "op": "eq", "value": "pa"}),
     ],
-    ids=["flip", "pad", "rotate", "stream", "selective_stream"],
+    ids=["flip", "pad", "rotate", "stream", "chosen_stream", "conditional_any", "conditional_one"],
 )
 def test_top_level_object_is_restored_with_its_type(make, fmt):
     original = make()
@@ -195,7 +210,7 @@ def test_top_level_object_is_restored_with_its_type(make, fmt):
         lambda: slt.Rotate(angle_range=(np.float64(-5), np.float64(5))),
         lambda: slt.Brightness(brightness_range=(np.float64(-1), np.float64(1))),
         lambda: slt.Noise(gain_range=(np.float64(0.1), np.float64(0.2))),
-        lambda: slc.SelectiveStream([slt.Flip(), slt.Flip()], probs=np.array([0.5, 0.5])),
+        lambda: slc.Stream([slt.Flip(), slt.Flip()], probs=np.array([0.5, 0.5]), n=1),
     ],
     ids=["rotate_float64", "brightness_float64", "noise_float64", "selective_stream_probs_array"],
 )

@@ -207,10 +207,10 @@ def test_stream_transforms_wrong_type(value):
 
 def test_selective_stream_probs_wrong_type():
     with pytest.raises(TypeError) as e:
-        slc.SelectiveStream([slt.Flip(p=1), slt.Flip(p=1)], probs=0.5)
+        slc.Stream([slt.Flip(p=1), slt.Flip(p=1)], probs=0.5, n=1)
     _check(e, "probs", "0.5")
     with pytest.raises(TypeError) as e:
-        slc.SelectiveStream([slt.Flip(p=1), slt.Flip(p=1)], probs=["a", "b"])
+        slc.Stream([slt.Flip(p=1), slt.Flip(p=1)], probs=["a", "b"], n=1)
     _check(e, "probs", "'a'")
 
 
@@ -237,16 +237,16 @@ def test_stream_flags_must_be_bool(name, value):
 @pytest.mark.parametrize("name", ["optimize_stack", "in_place", "ignore_fast_mode"])
 def test_selective_stream_flags_must_be_bool(name):
     with pytest.raises(TypeError) as e:
-        slc.SelectiveStream([slt.Flip(p=1)], **{name: "no"})
+        slc.Stream([slt.Flip(p=1)], n=1, **{name: "no"})
     _check(e, name, "'no'")
 
 
 def test_selective_stream_n_bool():
     with pytest.raises(TypeError) as e:
-        slc.SelectiveStream([slt.Flip(p=1), slt.Flip(p=1)], n=True)
+        slc.Stream([slt.Flip(p=1), slt.Flip(p=1)], n=True)
     _check(e, "n", "True")
     with pytest.raises(TypeError):
-        slc.SelectiveStream([slt.Flip(p=1), slt.Flip(p=1)], n=(1, True))
+        slc.Stream([slt.Flip(p=1), slt.Flip(p=1)], n=(1, True))
 
 
 @pytest.mark.parametrize(
@@ -262,20 +262,20 @@ def test_selective_stream_n_bool():
 )
 def test_selective_stream_probs_are_validated_at_construction(probs, exc, part):
     with pytest.raises(exc) as e:
-        slc.SelectiveStream([slt.Flip(p=1), slt.Flip(p=1)], n=2, probs=probs)
+        slc.Stream([slt.Flip(p=1), slt.Flip(p=1)], n=2, probs=probs)
     _check(e, "probs", part)
 
 
 def test_selective_stream_unnormalized_probs_work():
-    stream = slc.SelectiveStream([slt.Flip(p=1), slt.Flip(p=1, axis=0)], n=1, probs=[2, 2])
+    stream = slc.Stream([slt.Flip(p=1), slt.Flip(p=1, axis=0)], n=1, probs=[2, 2])
     stream({"image": img()}, return_torch=False)
     assert stream.probs == [2, 2]
-    assert slu.from_dict({"selective_stream": stream.to_dict()}).probs == [2, 2]
+    assert slu.from_dict({"stream": stream.to_dict()}).probs == [2, 2]
 
 
 def test_selective_stream_numpy_probs_serialize():
-    stream = slc.SelectiveStream([slt.Flip(p=1), slt.Flip(p=1, axis=0)], n=1, probs=np.array([0.3, 0.7]))
-    assert json.loads(stream.to_json())["selective_stream"]["probs"] == [0.3, 0.7]
+    stream = slc.Stream([slt.Flip(p=1), slt.Flip(p=1, axis=0)], n=1, probs=np.array([0.3, 0.7]))
+    assert json.loads(stream.to_json())["stream"]["probs"] == [0.3, 0.7]
 
 
 # ----------------------------------------------------------------------------------------- 6. DataContainer content
@@ -597,12 +597,12 @@ def test_same_class_defined_again_replaces_the_registered_one():
 
 def test_selective_stream_probs_other_checks():
     with pytest.raises(TypeError):
-        slc.SelectiveStream([slt.Flip(p=1), slt.Flip(p=1)], probs=np.zeros((2, 2)))
+        slc.Stream([slt.Flip(p=1), slt.Flip(p=1)], probs=np.zeros((2, 2)), n=1)
     with pytest.raises(TypeError):
-        slc.SelectiveStream([slt.Flip(p=1), slt.Flip(p=1)], probs=[True, 1])
+        slc.Stream([slt.Flip(p=1), slt.Flip(p=1)], probs=[True, 1], n=1)
     with pytest.raises(TypeError):
         slc.Stream(transforms=[1])
-    stream = slc.SelectiveStream([slt.Flip(p=1), slt.Flip(p=1)], n=1, probs=(1, 3))
+    stream = slc.Stream([slt.Flip(p=1), slt.Flip(p=1)], n=1, probs=(1, 3))
     stream({"image": img()}, return_torch=False)
     with pytest.raises(TypeError):
         slc.Stream([slt.Flip(p=1)]).reset_ignore_fast_mode("x")
