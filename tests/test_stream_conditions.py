@@ -439,3 +439,35 @@ def test_the_removed_streams_and_flip_are_gone():
     assert not hasattr(slc, "SelectiveStream") and not hasattr(slt, "ConditionalFlip")
     with pytest.raises(ValueError, match="registered"):
         solt.from_dict({"selective_stream": {"transforms": [], "n": 0}})
+
+
+def test_a_condition_with_keyword_arguments_takes_any_parameters():
+    class AnyLabelIs(Condition):
+        serializable_name = "test_any_label_is"
+
+        def __init__(self, **labels):
+            super().__init__()
+            self.labels = labels
+
+        def __call__(self, data):
+            return any(data.label(k) == v for k, v in self.labels.items())
+
+    stream = _upside_down({"test_any_label_is": {"view": "lateral", "side": "L"}})
+    assert stream.holds({"image": _img(), "labels": {"view": "pa", "side": "L"}})
+    assert not stream.holds({"image": _img(), "labels": {"view": "pa", "side": "R"}})
+
+
+def test_values_must_be_a_flat_list():
+    with pytest.raises(TypeError, match="an array of the shape"):
+        LabelIn("kl", np.array([[1, 2]]))
+
+
+def test_a_label_name_given_to_the_container_must_be_a_str():
+    with pytest.raises(TypeError, match="non-empty str"):
+        slc.DataContainer((_img(), 1), "IL", {1: {"name": 3}})
+
+
+def test_named_and_several_unnamed_labels_cannot_both_be_returned():
+    dc = slc.DataContainer((_img(), 1, 2, 3), "ILLL", {1: {"name": "view"}})
+    with pytest.raises(ValueError, match="cannot both be returned"):
+        dc.to_torch(as_dict=True)
