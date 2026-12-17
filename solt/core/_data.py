@@ -100,6 +100,10 @@ class DataContainer(object):
         value instead, if it is set, and with its edge values otherwise.
         Example: ``transform_settings={1: {'fill': 100.0}}``
 
+        Labels (``'L'``) may have a name, ``{'name': 'view'}``, by which ``ConditionalStream`` reads them, every name
+        once. ``from_dict`` names them from a dict under ``labels``, and ``to_torch`` returns them the same way.
+        Example: ``transform_settings={1: {'name': 'view'}}``
+
     """
 
     def __init__(self, data, fmt, transform_settings=None):
@@ -149,6 +153,18 @@ class DataContainer(object):
                 )
             item_settings = dict(item_settings)
 
+            if "name" in item_settings:
+                if fmt[idx] != "L":
+                    raise TypeError(
+                        f"DataContainer: transform_settings[{idx}] must have a name for labels ('L') only, "
+                        f"got it for the type {fmt[idx]!r}"
+                    )
+                if not isinstance(item_settings["name"], str) or not item_settings["name"]:
+                    raise TypeError(
+                        f"DataContainer: the name of the label {idx} must be a non-empty str, "
+                        f"got {item_settings['name']!r}"
+                    )
+
             if fmt[idx] in ("I", "M", "D"):
                 val = {"I": None, "M": ("nearest", "strict"), "D": ("bilinear", "strict")}[fmt[idx]]
                 item_settings["interpolation"] = self._parse_item_setting(
@@ -172,6 +188,10 @@ class DataContainer(object):
 
             parsed_settings[idx] = item_settings
         transform_settings = parsed_settings
+        names = [s["name"] for s in transform_settings.values() if "name" in s]
+        duplicates = sorted({n for n in names if names.count(n) > 1})
+        if duplicates:
+            raise ValueError(f"DataContainer: every label must have its own name, got {duplicates} more than once")
 
         # The content outside of the image is lost, so the bounding boxes are clipped to it after every transform
         data = tuple(
@@ -379,6 +399,31 @@ class DataContainer(object):
     def transform_settings(self):
         return self.__transform_settings
 
+    @property
+    def label_names(self):
+        """The named labels: a dict from the name of each to its position among the items."""
+        return {s["name"]: idx for idx, s in self.__transform_settings.items() if "name" in s}
+
+    def label(self, name):
+        """
+        Returns the value of a named label.
+
+        Parameters
+        ----------
+        name : str
+            The name of the label, e.g. ``'view'`` of ``{'labels': {'view': 'lateral'}}``.
+
+        Returns
+        -------
+        out : object
+            The label.
+
+        """
+        names = self.label_names
+        if name not in names:
+            raise KeyError(f"DataContainer: no label named {name!r}, the named labels are {sorted(names)}")
+        return self.__data[names[name]]
+
     @staticmethod
     def from_dict(data):
         """
@@ -415,6 +460,10 @@ class DataContainer(object):
             'IMMMMPLLLLL').
 
 
+        Named labels are a dict under ``labels``: ``{'image': i1, 'labels': {'view': 'pa', 'kl': 2}}`` becomes
+        ``DataContainer((i1, 'pa', 2), 'ILL', {1: {'name': 'view'}, 2: {'name': 'kl'}})``, and they cannot be mixed
+        with ``label``.
+
         Please note, that when you create DataContainer using such a simplified interface,
         you cannot setup the transform parameters per item. Use a proper constructor instead.
 
@@ -445,26 +494,49 @@ class DataContainer(object):
                     f"{type(data[key]).__name__}; use the singular key for a single item"
                 )
         labels = data.get("labels")
-        if "labels" in data and (
-            not isinstance(labels, (list, tuple, np.ndarray)) or (isinstance(labels, np.ndarray) and labels.ndim == 0)
+        named = isinstance(labels, dict)
+        if (
+            "labels" in data
+            and not named
+            and (
+                not isinstance(labels, (list, tuple, np.ndarray))
+                or (isinstance(labels, np.ndarray) and labels.ndim == 0)
+            )
         ):
             raise TypeError(
-                f"DataContainer.from_dict: labels must be a list, a tuple or a numpy.ndarray, got "
-                f"{type(data['labels']).__name__}; use the key 'label' for a single label"
+                f"DataContainer.from_dict: labels must be a dict of named labels, a list, a tuple or a numpy.ndarray, "
+                f"got {type(data['labels']).__name__}; use the key 'label' for a single label"
             )
+        if named:
+            if "label" in data:
+                raise ValueError(
+                    "DataContainer.from_dict: named labels (a dict under 'labels') cannot be mixed with 'label'"
+                )
+            if not labels:
+                raise ValueError("DataContainer.from_dict: the dict of named labels must not be empty")
+            for name in labels:
+                if not isinstance(name, str) or not name:
+                    raise TypeError(f"DataContainer.from_dict: the names of labels must be non-empty str, got {name!r}")
 
         dc_content = []
         dc_format = []
+        settings = {}
         # The order of the types: images, masks, distance maps, keypoints, bounding boxes and labels
         for fmt, single, plural in _DICT_ITEMS:
             if single in data:
                 dc_content.append(data[single])
                 dc_format.append(fmt)
             if plural in data:
+                if fmt == "L" and named:
+                    for name, value in labels.items():
+                        settings[len(dc_content)] = {"name": name}
+                        dc_content.append(value)
+                        dc_format.append(fmt)
+                    continue
                 dc_content.extend(data[plural])
                 dc_format.extend(fmt * len(data[plural]))
 
-        return DataContainer(tuple(dc_content), "".join(dc_format))
+        return DataContainer(tuple(dc_content), "".join(dc_format), settings or None)
 
     def wrap_mean_std(self, img, mean, std):
         channels = img.size(0)
@@ -557,7 +629,8 @@ class DataContainer(object):
             "labels": list(),
         }
         not_as_dict = []
-        for el, f in zip(self.__data, self.__fmt):
+        named_labels = {}
+        for idx, (el, f) in enumerate(zip(self.__data, self.__fmt)):
             if f == "I":
                 if el.ndim == 2:
                     # HxW (grayscale) -> HxWx1
@@ -610,14 +683,27 @@ class DataContainer(object):
                 res_dict["bboxes_array"].append(target)
                 not_as_dict.append(target)
             else:  # Labels, the only type left: the types are validated
-                res_dict["labels"].append(el)
+                name = self.__transform_settings[idx].get("name")
+                if name is None:
+                    res_dict["labels"].append(el)
+                else:
+                    named_labels[name] = el
                 not_as_dict.append(el)
         if not as_dict:
             if len(not_as_dict) == 1:
                 return not_as_dict[0]
             return not_as_dict
 
-        return self.remap_results_dict(res_dict)
+        res = self.remap_results_dict(res_dict)
+        if named_labels:
+            # The named labels come back as they went in: a dict under 'labels'
+            if "labels" in res:
+                raise ValueError(
+                    "DataContainer.to_torch: the named labels and several unnamed ones cannot both be returned as "
+                    "'labels' of a dict"
+                )
+            res["labels"] = named_labels
+        return res
 
     @staticmethod
     def remap_results_dict(res_dict):

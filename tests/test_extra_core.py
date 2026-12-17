@@ -57,7 +57,7 @@ def test_boolean_data_indices_are_still_accepted_as_integers():
 
 def test_selective_stream_rejects_a_non_integer_number_of_transforms():
     with pytest.raises(TypeError):
-        slc.SelectiveStream([slt.Flip(p=1)], n=2.5)
+        slc.Stream([slt.Flip(p=1)], n=2.5)
 
 
 def test_cutout_accepts_a_range_of_sizes_as_a_list():

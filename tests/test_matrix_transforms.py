@@ -371,7 +371,7 @@ def test_random_proj_and_selective_stream(img_5x5):
     dc = slc.DataContainer((img,), "I")
 
     ppl = slt.Projection(
-        slc.SelectiveStream(
+        slc.Stream(
             [
                 slt.Rotate(angle_range=(90, 90), p=0),
                 slt.Scale(range_y=(0, 0.1), same=True, p=0),

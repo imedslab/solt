@@ -30,7 +30,13 @@ def _imported_modules(directory):
 
 
 def test_readme_example_returns_the_augmented_data():
-    blocks = re.findall(r"^```[^\n]*\n(.*?)^```", (ROOT / "README.md").read_text(), flags=re.M | re.S)
+    fenced = re.findall(r"^```([^\n]*)\n(.*?)^```", (ROOT / "README.md").read_text(), flags=re.M | re.S)
+    # The configs (yaml blocks) must load; the other blocks are Python, and must run
+    configs = [block for lang, block in fenced if lang.strip() == "yaml"]
+    assert configs
+    for block in configs:
+        assert isinstance(solt.from_yaml(block), solt.Stream)
+    blocks = [block for lang, block in fenced if lang.strip() != "yaml"]
     namespace = {
         "solt": solt,
         "slt": slt,

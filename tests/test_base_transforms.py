@@ -9,15 +9,14 @@ import torch
 from pytest_lazy_fixtures import lf
 
 from .fixtures import *
-from .utils import ConditionalFlip
+from .utils import choose_one
 
 
 def get_transforms_solt():
     trfs = []
     for name, obj in inspect.getmembers(sys.modules["solt.transforms"]):
         if inspect.isclass(obj):
-            # ConditionalFlip needs rules: the variant with a default rule is used
-            trfs.append(ConditionalFlip if obj is slt.ConditionalFlip else obj)
+            trfs.append(obj)
     return trfs
 
 
@@ -236,7 +235,7 @@ def test_stream_not_in_place_does_not_modify_inputs(trf_cls):
         (slc.Stream, [slt.Crop(16), slt.CutOut(8, p=1)]),
         (slc.Stream, [slt.Rotate(angle_range=(10, 10), p=0), slt.CutOut(8, p=1)]),
         (slc.Stream, [slc.Stream([slt.GridMask(d_range=(4, 8), p=1)])]),
-        (slc.SelectiveStream, [slt.CutOut(8, p=1)]),
+        (choose_one, [slt.CutOut(8, p=1)]),
     ],
 )
 def test_stream_not_in_place_keeps_inputs_in_pipelines(stream_cls, transforms):
@@ -245,7 +244,7 @@ def test_stream_not_in_place_keeps_inputs_in_pipelines(stream_cls, transforms):
     assert np.all(img == 100)
 
 
-@pytest.mark.parametrize("stream_cls", [slc.Stream, slc.SelectiveStream])
+@pytest.mark.parametrize("stream_cls", [slc.Stream, choose_one])
 def test_stream_is_in_place_by_default(stream_cls):
     img = np.full((32, 32, 3), 100, dtype=np.uint8)
     stream = stream_cls([slt.CutOut(8, p=1)])
@@ -255,7 +254,7 @@ def test_stream_is_in_place_by_default(stream_cls):
     assert np.any(img == 0)
 
 
-@pytest.mark.parametrize("stream_cls", [slc.Stream, slc.SelectiveStream])
+@pytest.mark.parametrize("stream_cls", [slc.Stream, choose_one])
 def test_stream_in_place_serialization(stream_cls):
     stream = stream_cls([slt.Flip(p=1)], in_place=False)
     assert stream.to_dict()["in_place"] is False

@@ -10,6 +10,7 @@ from solt.utils import Serializable, validate_parameter
 from solt.utils._utils import _to_builtin
 
 from ._base_transforms import BaseTransform
+from ._conditions import as_condition
 from ._data import DataContainer
 from ._matrix_transform import MatrixTransform
 
@@ -69,9 +70,36 @@ class Stream(Serializable):
     max_bbox_outside : float or None
         Bounding boxes are dropped (with their labels), if more than this fraction of their area is outside the image
         at the end of the stream. ``0.5`` by default. ``None`` disables this check.
+    n : int or tuple of int or None
+        How many of the transforms to apply, chosen at random without repetition at every call, in a random order.
+        If a tuple (or list), the number is chosen uniformly from its values at every call, e.g. ``n=(1, 3)``
+        applies either 1 or 3 transforms. Every value must be between 0 and the number of transforms. ``None``
+        (default) applies all of them, in their order (or shuffled, with ``shuffle``).
+    probs : list of float or None
+        Probabilities of the transforms to be chosen, with ``n``. If None, they are chosen uniformly.
+    condition : solt.conditions.Condition or dict or str or None
+        On which data the stream applies: the rest passes on as it is. ``None`` (default): on all. A condition of
+        ``solt.conditions``, e.g. ``LabelIn("view", ["lateral"])``, or the same written as in a config,
+        ``{"label_in": {"name": "view", "values": ["lateral"]}}``. Checked on the data as the stream gets it, e.g.
+        after a crop before it.
 
     Notes
     -----
+    **Choosing and conditions.** A stream checks its ``condition`` first, then chooses its ``n`` transforms. When the
+    condition does not hold, the stream draws no random numbers, so the transforms after it draw others than they
+    would after the applied ones; a pipeline seeded per sample is reproducible all the same. For example, any of the
+    eight square orientations, for the lateral views only, and one of two intensity changes:
+
+    .. highlight:: python
+    .. code-block:: python
+
+        stream = solt.Stream([
+            solt.Stream([slt.Flip(axis=0), slt.Flip(axis=1), slt.Rotate90(k=1)],
+                        condition=solt.conditions.LabelIn("view", ["lateral"])),
+            solt.Stream([slt.GammaCorrection(gamma_range=0.5, p=1), slt.Blur(p=1)], n=1),
+        ])
+        stream({"image": img, "mask": mask, "labels": {"view": "lateral"}})
+
     **One transform object must belong to one stream.** A stream sets its ``interpolation``, ``padding`` and
     ``ignore_fast_mode`` on the transform objects it contains, i.e. it modifies the objects of the caller (it does not
     copy them). If the same object is put into several streams, it gets the settings of the last stream created or
@@ -116,6 +144,9 @@ class Stream(Serializable):
         in_place=True,
         max_bbox_area_loss=0.9,
         max_bbox_outside=0.5,
+        n=None,
+        probs=None,
+        condition=None,
     ):
         super(Stream, self).__init__()
 
@@ -137,6 +168,13 @@ class Stream(Serializable):
         self.padding = padding
         self.ignore_fast_mode = ignore_fast_mode
         self.transforms = transforms
+        self.n = Stream._validate_n(n, transforms)
+        if probs is not None and n is None:
+            raise ValueError("Stream: probs are the probabilities of choosing n transforms, give n too")
+        self.probs = Stream._validate_probs(probs, transforms, self.n)
+        if shuffle and n is not None:
+            raise ValueError("Stream: shuffle with n, the chosen transforms are applied in a random order already")
+        self.condition = None if condition is None else as_condition(condition, "Stream: condition")
 
         # The setting of the stream always overrides the one of its transforms and nested streams
         self.reset_ignore_fast_mode(ignore_fast_mode)
@@ -327,6 +365,54 @@ class Stream(Serializable):
         return transforms
 
     @staticmethod
+    def _validate_n(n, transforms):
+        if n is None:
+            return None
+        if isinstance(n, (tuple, list)):
+            n = tuple(n)
+            if len(n) == 0:
+                raise ValueError("Stream: n must be a non-empty tuple of ints or an int, got an empty tuple")
+            if not all(isinstance(x, numbers.Integral) and not isinstance(x, bool) for x in n):
+                raise TypeError(f"Stream: n must contain only ints, got {n!r}")
+            n = tuple(int(x) for x in n)
+        elif not isinstance(n, numbers.Integral) or isinstance(n, bool):
+            raise TypeError(f"Stream: n must be an int or a tuple of ints, got {n!r}")
+        else:
+            n = int(n)
+        if any(x < 0 or x > len(transforms) for x in (n if isinstance(n, tuple) else (n,))):
+            raise ValueError(f"Stream: n must be between 0 and the number of transforms ({len(transforms)}), got {n!r}")
+        return n
+
+    @staticmethod
+    def _validate_probs(probs, transforms, n):
+        if probs is None:
+            return None
+        if not isinstance(probs, (list, tuple, np.ndarray)) or (isinstance(probs, np.ndarray) and probs.ndim != 1):
+            raise TypeError(f"Stream: probs must be a list of numbers or None, got {probs!r}")
+        if len(probs) != len(transforms):
+            raise ValueError(
+                f"Stream: probs must have one probability per transform ({len(transforms)}), " f"got {len(probs)}"
+            )
+        for x in probs:
+            if not isinstance(x, numbers.Real) or isinstance(x, bool):
+                raise TypeError(f"Stream: probs must contain only numbers, got {x!r}")
+        probs = [_to_builtin(x) for x in probs]
+        for x in probs:
+            if not np.isfinite(x):
+                raise ValueError(f"Stream: probs must be finite, got {x!r}")
+            if x < 0:
+                raise ValueError(f"Stream: probs must be non-negative, got {x!r}")
+        if sum(probs) <= 0:
+            raise ValueError(f"Stream: probs must have a positive sum, got {probs!r}")
+        non_zero = sum(x > 0 for x in probs)
+        if max(n if isinstance(n, tuple) else (n,)) > non_zero:
+            raise ValueError(
+                f"Stream: probs must have at least n non-zero probabilities, as the transforms are "
+                f"selected without repetition, got {probs!r} for n={n!r}"
+            )
+        return probs
+
+    @staticmethod
     def _validate_bool(value, name):
         if not isinstance(value, bool):
             raise TypeError(f"Stream: {name} must be a bool, got {value!r}")
@@ -356,7 +442,42 @@ class Stream(Serializable):
             Result
 
         """
-        return Stream.exec_stream(self.transforms, data, self.optimize_stack, self.shuffle)
+        if not self.holds(data):
+            return data
+        if self.n is None:
+            return Stream.exec_stream(self.transforms, data, self.optimize_stack, self.shuffle)
+        if len(self.transforms) == 0:
+            return data
+        # One draw from random seeds the choice, as SelectiveStream of 0.3 did, so its pipelines augment as before
+        random_state = np.random.RandomState(random.randint(0, 2**32 - 1))
+        n = random_state.choice(self.n) if isinstance(self.n, tuple) else self.n
+        probs = None if self.probs is None else np.asarray(self.probs, dtype=float) / sum(self.probs)
+        trfs = random_state.choice(self.transforms, n, replace=False, p=probs)
+        if self.optimize_stack:
+            # The optimization fuses the transforms into the first one, so the chosen ones are copied.
+            # exec_stream optimizes them, so this must happen only once.
+            trfs = [copy.deepcopy(x) for x in trfs]
+        return Stream.exec_stream(trfs, data, self.optimize_stack)
+
+    def holds(self, data):
+        """
+        Whether the ``condition`` of the stream holds for the data, i.e. whether the stream
+        applies to it. Always ``True`` for a stream without a condition.
+
+        Parameters
+        ----------
+        data : DataContainer or dict
+            Data to check.
+
+        Returns
+        -------
+        out : bool
+            Whether the stream applies to the data.
+
+        """
+        if self.condition is None:
+            return True
+        return self.condition.holds(BaseTransform.wrap_data(data), "Stream: condition")
 
     def filter_bboxes(self, bboxes_before, data):
         """
@@ -445,137 +566,4 @@ class Stream(Serializable):
                 raise TypeError(
                     "Stream: transforms must contain BaseTransform or Stream objects, " f"got {type(trf).__name__}"
                 )
-        return data
-
-
-class SelectiveStream(Stream):
-    """
-    Stream that uniformly selects n out of k given transforms.
-
-    """
-
-    serializable_name = "selective_stream"
-    """How the class should be stored in the registry"""
-
-    def __init__(
-        self,
-        transforms=None,
-        n=1,
-        probs=None,
-        optimize_stack=False,
-        ignore_fast_mode=False,
-        in_place=True,
-        max_bbox_area_loss=0.9,
-        max_bbox_outside=0.5,
-    ):
-        """
-        Constructor.
-
-        Parameters
-        ----------
-        transforms : list
-            List of k transforms to sample from
-        n : int or tuple of int
-            How many transforms to sample. NumPy integers are accepted. If tuple (or list), the number of transforms is
-            chosen uniformly from its values at every call, e.g. ``n=(1, 3)`` applies either 1 or 3 transforms.
-            Every value must be between 0 and the number of transforms.
-        probs : list of float
-            Probabilities of the transforms to sample. If None, the transforms will be sampled uniformly.
-        optimize_stack : bool
-            Whether to execute stack optimization for augmentations.
-        ignore_fast_mode : bool
-            Whether to ignore the fast mode. This option enables full geometric transforms.
-        in_place : bool
-            Whether the transforms may modify the input arrays in place. See ``Stream``.
-        max_bbox_area_loss : float or None
-            Maximal fraction of the area, which the bounding boxes may lose. See ``Stream``.
-        max_bbox_outside : float or None
-            Maximal fraction of the area of the bounding boxes outside the image. See ``Stream``.
-        """
-        super(SelectiveStream, self).__init__(
-            transforms=transforms,
-            optimize_stack=optimize_stack,
-            ignore_fast_mode=ignore_fast_mode,
-            in_place=in_place,
-            max_bbox_area_loss=max_bbox_area_loss,
-            max_bbox_outside=max_bbox_outside,
-        )
-        transforms = self.transforms
-        if isinstance(n, (tuple, list)):
-            n = tuple(n)
-            if len(n) == 0:
-                raise ValueError("SelectiveStream: n must be a non-empty tuple of ints or an int, got an empty tuple")
-            if not all(isinstance(x, numbers.Integral) and not isinstance(x, bool) for x in n):
-                raise TypeError(f"SelectiveStream: n must contain only ints, got {n!r}")
-            n = tuple(int(x) for x in n)
-        elif not isinstance(n, numbers.Integral) or isinstance(n, bool):
-            raise TypeError(f"SelectiveStream: n must be an int or a tuple of ints, got {n!r}")
-        else:
-            n = int(n)
-        if any(x < 0 or x > len(transforms) for x in (n if isinstance(n, tuple) else (n,))):
-            raise ValueError(
-                f"SelectiveStream: n must be between 0 and the number of transforms ({len(transforms)}), got {n!r}"
-            )
-        self.n = n
-        self.probs = self._validate_probs(probs, transforms, n)
-
-    @staticmethod
-    def _validate_probs(probs, transforms, n):
-        if probs is None:
-            return None
-        if not isinstance(probs, (list, tuple, np.ndarray)) or (isinstance(probs, np.ndarray) and probs.ndim != 1):
-            raise TypeError(f"SelectiveStream: probs must be a list of numbers or None, got {probs!r}")
-        if len(probs) != len(transforms):
-            raise ValueError(
-                f"SelectiveStream: probs must have one probability per transform ({len(transforms)}), "
-                f"got {len(probs)}"
-            )
-        for x in probs:
-            if not isinstance(x, numbers.Real) or isinstance(x, bool):
-                raise TypeError(f"SelectiveStream: probs must contain only numbers, got {x!r}")
-        probs = [_to_builtin(x) for x in probs]
-        for x in probs:
-            if not np.isfinite(x):
-                raise ValueError(f"SelectiveStream: probs must be finite, got {x!r}")
-            if x < 0:
-                raise ValueError(f"SelectiveStream: probs must be non-negative, got {x!r}")
-        if sum(probs) <= 0:
-            raise ValueError(f"SelectiveStream: probs must have a positive sum, got {probs!r}")
-        non_zero = sum(x > 0 for x in probs)
-        if max(n if isinstance(n, tuple) else (n,)) > non_zero:
-            raise ValueError(
-                f"SelectiveStream: probs must have at least n non-zero probabilities, as the transforms are "
-                f"selected without repetition, got {probs!r} for n={n!r}"
-            )
-        return probs
-
-    def _apply(self, data):
-        """
-        Applies randomly selected n transforms to the given data container.
-
-        Parameters
-        ----------
-        data : DataContainer
-            Data to be augmented
-
-        Returns
-        -------
-        out : DataContainer
-            Result
-
-        """
-        if len(self.transforms) > 0:
-            random_state = np.random.RandomState(random.randint(0, 2**32 - 1))
-            if isinstance(self.n, tuple):
-                n = random_state.choice(self.n)
-            else:
-                n = self.n
-
-            probs = None if self.probs is None else np.asarray(self.probs, dtype=float) / sum(self.probs)
-            trfs = random_state.choice(self.transforms, n, replace=False, p=probs)
-            if self.optimize_stack:
-                # The optimization fuses the transforms into the first one, so the selected ones are copied.
-                # exec_stream optimizes them, so this must happen only once.
-                trfs = [copy.deepcopy(x) for x in trfs]
-            data = Stream.exec_stream(trfs, data, self.optimize_stack)
         return data

@@ -12,7 +12,6 @@ import solt.core as slc
 import solt.transforms as slt
 import solt.utils as slu
 
-from .utils import ConditionalFlip
 
 
 def _rgb(height=16, width=20, dtype=np.uint8):
@@ -91,7 +90,6 @@ NUMERIC_ARGUMENTS = [
     (slt.Noise, "gain_range", 0.5, dict(p=1)),
     (slt.Noise, "gain_range", (0.25, 0.5), dict(p=1)),
     (slt.GammaCorrection, "gamma_range", 0.5, dict(p=1)),
-    (slt.ConditionalFlip, "axis", 1, dict(p=1, when_any=[[{"mask": 1, "labels": [1]}]])),
     (slt.ThinPlateSpline, "magnitude", 0.25, dict(p=1)),
     (slt.ThinPlateSpline, "grid_sizes", (3, 4), dict(p=1)),
     (slt.GaussianNoise, "sigma_range", 3, dict(p=1)),
@@ -140,16 +138,17 @@ NUMERIC_ARGUMENTS = [
     (slt.GridMask, "rotate", (-10, 30), dict(p=1)),
     (slc.Stream, "max_bbox_area_loss", 0.5, {}),
     (slc.Stream, "max_bbox_outside", 0.5, {}),
-    (slc.SelectiveStream, "n", 1, dict(transforms=_two_flips)),
-    (slc.SelectiveStream, "n", (1, 2), dict(transforms=_two_flips)),
-    (slc.SelectiveStream, "probs", (0.25, 0.75), dict(transforms=_two_flips)),
-    (slc.SelectiveStream, "max_bbox_area_loss", 0.5, dict(transforms=_two_flips)),
-    (slc.SelectiveStream, "max_bbox_outside", 0.5, dict(transforms=_two_flips)),
+    (slc.Stream, "n", 1, dict(transforms=_two_flips)),
+    (slc.Stream, "n", (1, 2), dict(transforms=_two_flips)),
+    (slc.Stream, "probs", (0.25, 0.75), dict(transforms=_two_flips, n=1)),
+    (slc.Stream, "max_bbox_area_loss", 0.5, dict(transforms=_two_flips, n=1)),
+    (slc.Stream, "max_bbox_outside", 0.5, dict(transforms=_two_flips, n=1)),
 ]
 
 # Arguments, which are not numbers: flags, modes and other objects
 NON_NUMERIC_ARGUMENTS = {
     "affine_transforms",
+    "condition",
     "blur_type",
     "crop_mode",
     "height_first",
@@ -222,7 +221,7 @@ def _assert_behaves_like(actual, expected):
 
 
 def test_numpy_cases_cover_every_numeric_argument():
-    classes = [getattr(slt, name) for name in slt.__all__] + [slc.Stream, slc.SelectiveStream]
+    classes = [getattr(slt, name) for name in slt.__all__] + [slc.Stream]
     covered = {(cls, name) for cls, name, _, _ in NUMERIC_ARGUMENTS}
     for cls in classes:
         for name in inspect.signature(cls).parameters:
@@ -255,8 +254,7 @@ def test_unsigned_numpy_integer_behaves_like_the_python_number(cls, name, value,
 
 
 TRANSFORMS_WITH_DATA_INDICES = [
-    # ConditionalFlip needs rules: the variant with a default rule is used
-    ConditionalFlip if getattr(slt, name) is slt.ConditionalFlip else getattr(slt, name)
+    getattr(slt, name)
     for name in slt.__all__
     if "data_indices" in inspect.signature(getattr(slt, name)).parameters
 ]
@@ -280,7 +278,7 @@ def test_numpy_data_indices_are_accepted_by_every_transform(cls, dtype):
         lambda: slt.CutOut(cutout_size=((np.int64(4), np.int64(2)), (np.int64(2), np.int64(4)))),
         lambda: slt.GridMask(rotate=np.int64(-5)),
         lambda: slt.GridMask(rotate=(np.int64(5), np.int64(-5))),
-        lambda: slc.SelectiveStream(_two_flips(), n=(np.int64(1), np.int64(3))),
+        lambda: slc.Stream(_two_flips(), n=(np.int64(1), np.int64(3))),
     ],
     ids=["data_indices", "even_k", "even_k_in_tuple", "n_cuts", "cutout_size", "rotate", "rotate_range", "n_tuple"],
 )
@@ -326,8 +324,8 @@ def test_wrong_numpy_integer_is_rejected_like_the_python_one(make):
         lambda: slt.GridMask(rotate=np.bool_(True)),
         lambda: slc.Stream(max_bbox_area_loss=True),
         lambda: slc.Stream(max_bbox_outside=np.bool_(True)),
-        lambda: slc.SelectiveStream(_two_flips(), n=(np.float32(1),)),
-        lambda: slc.SelectiveStream(_two_flips(), n=(True,)),
+        lambda: slc.Stream(_two_flips(), n=(np.float32(1),)),
+        lambda: slc.Stream(_two_flips(), n=(True,)),
     ],
 )
 def test_value_of_a_wrong_type_is_still_rejected(make):
@@ -408,7 +406,7 @@ def test_data_indices_past_the_end_are_rejected_when_applied(cls, data_indices):
 
 @pytest.mark.parametrize(
     "make",
-    [lambda trf: slc.Stream([trf]), lambda trf: slc.SelectiveStream([trf], n=1)],
+    [lambda trf: slc.Stream([trf]), lambda trf: slc.Stream([trf], n=1)],
     ids=["stream", "selective_stream"],
 )
 def test_data_indices_past_the_end_are_rejected_in_a_stream(make):

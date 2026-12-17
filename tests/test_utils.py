@@ -189,7 +189,10 @@ def test_stream_serializes_all_args_are_set():
     assert "in_place" in serialized
     assert "max_bbox_area_loss" in serialized
     assert "max_bbox_outside" in serialized
-    assert len(serialized) == 9
+    assert "n" in serialized
+    assert "probs" in serialized
+    assert "condition" in serialized
+    assert len(serialized) == 12
 
     trfs = serialized["transforms"]
     for i, el in enumerate(trfs):
@@ -279,15 +282,15 @@ def test_complex_transform_serialization():
     stream = slc.Stream(
         [
             slt.Flip(axis=1, p=0.5),
-            slc.SelectiveStream(
+            slc.Stream(
                 [
                     slt.Rotate(angle_range=(-45, -45), p=1, padding="r"),
                     slt.Rotate90(1, p=1),
                     slt.Rotate(angle_range=(45, 45), p=1, padding="r"),
-                ]
+                ], n=1
             ),
             slt.Crop((350, 350)),
-            slc.SelectiveStream(
+            slc.Stream(
                 [slt.GammaCorrection(gamma_range=0.5, p=1), slt.Noise(gain_range=0.1, p=1), slt.Blur()], n=3
             ),
             slt.Projection(
@@ -300,7 +303,7 @@ def test_complex_transform_serialization():
                 v_range=(1e-4, 1e-3),
                 p=1,
             ),
-            slc.SelectiveStream(
+            slc.Stream(
                 [
                     slt.CutOut(40, p=1),
                     slt.CutOut(30, p=1),
@@ -481,9 +484,9 @@ _NESTED_CONFIGS = {
             ]
         }
     },
-    "selective": {"selective_stream": {"n": 1, "transforms": [{"flip": {"axis": 1}}, {"flip": {"axis": 0}}]}},
+    "selective": {"stream": {"n": 1, "transforms": [{"flip": {"axis": 1}}, {"flip": {"axis": 0}}]}},
     "without_transforms": {"stream": {"interpolation": "nearest"}},
-    "empty_selective": {"selective_stream": {"n": 0}},
+    "empty_selective": {"stream": {"n": 0}},
 }
 
 
@@ -509,8 +512,8 @@ def test_from_dict_without_transforms():
 
 def test_selective_stream_without_transforms_keeps_the_data():
     img = np.full((4, 4, 1), 7, dtype=np.uint8)
-    stream = slu.from_dict({"selective_stream": {"n": 0}})
-    assert isinstance(stream, slc.SelectiveStream)
+    stream = slu.from_dict({"stream": {"n": 0}})
+    assert stream.n == 0
     res = stream({"image": img}, return_torch=False).data[0]
     np.testing.assert_array_equal(res, img)
 

@@ -6,5 +6,6 @@ solt
 
    core
    transforms
+   conditions
    constants
    utils
