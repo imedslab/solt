@@ -11,6 +11,7 @@ import pytest
 
 import solt.core as slc
 import solt.transforms as slt
+from solt.conditions import LabelIn
 import solt.utils as slu
 
 # Class and a non-default value for every argument of its constructor
@@ -183,18 +184,18 @@ def test_transform_in_a_stream_survives_round_trip(cls, kwargs, fmt):
             n=1,
             probs=[0.3, 0.7],
             condition={
-                "any": [
-                    {"label": "view", "op": "in", "value": ["lateral", "skyline"]},
+                "any_of": [
+                    {"label_in": {"name": "view", "values": ["lateral", "skyline"]}},
                     {
-                        "all": [
-                            {"label": "kl", "op": "ge", "value": 2},
-                            {"not": {"mask": 1, "labels": [1, 2], "min_pixels": 5}},
+                        "all_of": [
+                            {"label_in": {"name": "kl", "values": [2, 3, 4]}},
+                            {"none_of": [{"mask_has": {"item": 1, "classes": [1, 2], "min_pixels": 5}}]},
                         ]
                     },
                 ]
             },
         ),
-        lambda: slc.Stream([slt.Flip()], condition={"label": "view", "op": "eq", "value": "pa"}),
+        lambda: slc.Stream([slt.Flip()], condition=LabelIn("view", ["pa"])),
     ],
     ids=["flip", "pad", "rotate", "stream", "chosen_stream", "conditional_any", "conditional_one"],
 )

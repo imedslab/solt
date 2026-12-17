@@ -1,6 +1,6 @@
 __version__ = "0.4.0"
 
-from . import constants, transforms, core, utils
+from . import constants, transforms, core, utils, conditions
 
 from .core import Stream
 from .core import BoundingBoxes, DataContainer, Keypoints
@@ -11,6 +11,7 @@ __all__ = [
     "transforms",
     "core",
     "utils",
+    "conditions",
     "from_dict",
     "from_json",
     "from_yaml",

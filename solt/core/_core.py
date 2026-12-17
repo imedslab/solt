@@ -10,7 +10,7 @@ from solt.utils import Serializable, validate_parameter
 from solt.utils._utils import _to_builtin
 
 from ._base_transforms import BaseTransform
-from ._conditions import condition_holds, parse_condition
+from ._conditions import as_condition
 from ._data import DataContainer
 from ._matrix_transform import MatrixTransform
 
@@ -77,14 +77,11 @@ class Stream(Serializable):
         (default) applies all of them, in their order (or shuffled, with ``shuffle``).
     probs : list of float or None
         Probabilities of the transforms to be chosen, with ``n``. If None, they are chosen uniformly.
-    condition : dict or None
-        On which data the stream applies: the rest passes on as it is. ``None`` (default): on all. A condition
-        compares a named label (``{"label": "view", "op": "eq", "value": "lateral"}``, with the data
-        ``{..., 'labels': {'view': 'lateral'}}``; the ops ``eq``, ``ne``, ``in``, and for numbers ``gt``, ``ge``,
-        ``lt``, ``le``), or checks the classes of a mask (``{"mask": 1, "labels": [2, 3], "min_pixels": 50}``, the
-        mask counted among all the items, like ``data_indices``), and ``{"all": [...]}``, ``{"any": [...]}`` and
-        ``{"not": ...}`` combine them. See ``solt.core._conditions``. Checked on the data as the stream gets it,
-        e.g. after a crop before it.
+    condition : solt.conditions.Condition or dict or str or None
+        On which data the stream applies: the rest passes on as it is. ``None`` (default): on all. A condition of
+        ``solt.conditions``, e.g. ``LabelIn("view", ["lateral"])``, or the same written as in a config,
+        ``{"label_in": {"name": "view", "values": ["lateral"]}}``. Checked on the data as the stream gets it, e.g.
+        after a crop before it.
 
     Notes
     -----
@@ -98,7 +95,7 @@ class Stream(Serializable):
 
         stream = solt.Stream([
             solt.Stream([slt.Flip(axis=0), slt.Flip(axis=1), slt.Rotate90(k=1)],
-                        condition={"label": "view", "op": "eq", "value": "lateral"}),
+                        condition=solt.conditions.LabelIn("view", ["lateral"])),
             solt.Stream([slt.GammaCorrection(gamma_range=0.5, p=1), slt.Blur(p=1)], n=1),
         ])
         stream({"image": img, "mask": mask, "labels": {"view": "lateral"}})
@@ -177,7 +174,7 @@ class Stream(Serializable):
         self.probs = Stream._validate_probs(probs, transforms, self.n)
         if shuffle and n is not None:
             raise ValueError("Stream: shuffle with n, the chosen transforms are applied in a random order already")
-        self.condition = None if condition is None else parse_condition(condition, "Stream: condition")
+        self.condition = None if condition is None else as_condition(condition, "Stream: condition")
 
         # The setting of the stream always overrides the one of its transforms and nested streams
         self.reset_ignore_fast_mode(ignore_fast_mode)
@@ -480,7 +477,7 @@ class Stream(Serializable):
         """
         if self.condition is None:
             return True
-        return condition_holds(self.condition, BaseTransform.wrap_data(data), "Stream")
+        return self.condition.holds(BaseTransform.wrap_data(data), "Stream: condition")
 
     def filter_bboxes(self, bboxes_before, data):
         """
